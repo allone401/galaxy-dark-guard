@@ -32,6 +32,11 @@
 **처음에 막히면**
 - Mac에서 '확인되지 않은 개발자'라며 열리지 않으면: **시스템 설정 → 개인정보 보호 및 보안**에서 아래쪽 **'그래도 열기'**를 한 번 눌러요.
 - Mac에서 아무 반응이 없거나 권한 오류가 나면: 터미널을 열고 `bash `를 친 뒤 `start-mac.command` 파일을 끌어다 놓고 Enter를 눌러요.
+- Mac에서 **'start-mac.command이(가) 터미널에서 문서를 열도록 허용되지 않았기 때문에 … 열 수 없습니다'** 창이 뜨면: 앱 안의 브라우저(예: Claude 앱)로 ZIP을 받아서 macOS가 실행을 막은 거예요. 터미널에서 아래를 실행하고(압축 푼 폴더 위치에 맞게) 다시 더블클릭해요. Chrome · Safari 로 받거나 `git clone` 으로 받으면 이 창은 뜨지 않아요.
+  ```bash
+  xattr -dr com.apple.quarantine ~/Downloads/galaxy-dark-guard-main
+  ```
+- 그래도 안 되면 실행 파일 대신 터미널에서 폴더로 가서 `npm start` 로 켜요 — 결과는 같아요.
 - Windows에서 'Windows의 PC 보호' 창이 뜨면: **추가 정보 → 실행**을 눌러요.
 
 **개발 중인 화면 검사하기** — 주소칸에 `localhost:3000`처럼 넣으면 돼요. `localhost` · 사내 주소는 `http`로 열어요.

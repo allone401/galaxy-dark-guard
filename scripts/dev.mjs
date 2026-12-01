@@ -4,17 +4,16 @@
    npm start            → 같은 서버 + 브라우저 자동 열기 (더블클릭 실행 파일도 이걸 써요)
    HOST=0.0.0.0 npm run dev → 같은 와이파이의 다른 컴퓨터에서도 열려요. 이때는 프록시가 내부 주소를 열지 않아요 */
 import http from 'node:http';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = Number(process.env.PORT || 5178);
 const HOST = process.env.HOST || '127.0.0.1';
 const LOOPBACK = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
 const OPEN = process.argv.includes('--open');
-const URL_HERE = `http://localhost:${PORT}`;
 /* 내 컴퓨터에서만 열릴 때만 localhost · 사내 주소(개발 중인 화면)를 프록시로 열어 준다.
    다른 컴퓨터에서도 열리게 띄우면, 남이 이 서버를 거쳐 내부망을 들여다보지 못하게 막는다 */
 process.env.GDG_ALLOW_LOCAL ??= LOOPBACK ? '1' : '0';
@@ -35,6 +34,45 @@ function openBrowser(url) {
     : ['xdg-open', [url]];
   try { spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref(); } catch (e) { /* 주소를 직접 열면 된다 */ }
 }
+
+/* 포트 고르기 — 5178 을 다른 프로그램(다른 프로젝트의 미리보기 서버 등)이 쓰고 있으면 다음 번호로.
+   PORT 를 직접 정했으면 그 번호만 쓴다. 이미 켜진 Galaxy Dark Guard 가 있으면 새로 켜지 않고 그 창을 연다.
+   localhost 는 IPv4 · IPv6 둘 다 볼 수 있어서 두 쪽을 다 확인한다(한쪽만 비어 있으면 브라우저가 남의 서버로 갈 수 있다) */
+function answers(host, port) {
+  return new Promise((resolve) => {
+    const s = net.connect({ host, port });
+    const done = (v) => { s.destroy(); resolve(v); };
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+    s.setTimeout(400, () => done(false));
+  });
+}
+const inUse = async (port) => (await Promise.all([answers('127.0.0.1', port), answers('::1', port)])).some(Boolean);
+async function isOurs(port) {
+  for (const h of ['127.0.0.1', '[::1]']) {
+    try {
+      const t = await (await fetch(`http://${h}:${port}/`, { signal: AbortSignal.timeout(800) })).text();
+      if (t.includes('<title>Galaxy Dark Guard</title>')) return true;
+    } catch (e) { /* 이 쪽은 아님 */ }
+  }
+  return false;
+}
+const FIXED = !!process.env.PORT;
+let PORT = Number(process.env.PORT || 5178);
+for (let i = 0; ; i++, PORT++) {
+  if (await isOurs(PORT)) {
+    console.log(`이미 켜져 있어요 → http://localhost:${PORT}`);
+    if (OPEN) openBrowser(`http://localhost:${PORT}`);
+    process.exit(0);
+  }
+  if (!(await inUse(PORT))) break;
+  if (FIXED || i >= 11) {
+    console.error(FIXED ? `${PORT}번 포트를 다른 프로그램이 쓰고 있어요. 다른 번호로 실행해 주세요. 예) PORT=5190 npm start`
+      : `5178 ~ ${PORT}번 포트를 모두 다른 프로그램이 쓰고 있어요. 번호를 정해 실행해 주세요. 예) PORT=6178 npm start`);
+    process.exit(1);
+  }
+}
+const URL_HERE = `http://localhost:${PORT}`;
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon' };
 const MOUNTS = [
@@ -69,21 +107,15 @@ const server = http.createServer(async (req, res) => {
   res.end('not found');
 });
 
-server.on('error', async (e) => {
+server.on('error', (e) => {
   if (e.code !== 'EADDRINUSE') throw e;
-  /* 이미 켜져 있으면(실행 파일을 두 번 누른 경우) 그 창을 그대로 쓴다 */
-  const ours = await fetch(URL_HERE).then((r) => r.text()).then((t) => t.includes('Galaxy Dark Guard')).catch(() => false);
-  if (ours) {
-    console.log(`이미 켜져 있어요 → ${URL_HERE}`);
-    if (OPEN) openBrowser(URL_HERE);
-    process.exit(0);
-  }
-  console.error(`${PORT}번 포트를 다른 프로그램이 쓰고 있어요. 다른 번호로 실행해 주세요. 예) PORT=5190 npm start`);
+  /* 확인한 사이에 누가 먼저 잡은 경우 */
+  console.error(`${PORT}번 포트를 방금 다른 프로그램이 잡았어요. 다시 실행해 주세요.`);
   process.exit(1);
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Galaxy Dark Guard → ${URL_HERE}`);
+  console.log(`Galaxy Dark Guard → ${URL_HERE}${PORT !== 5178 && !FIXED ? '  (5178번은 다른 프로그램이 쓰고 있어서 이 번호로 켰어요)' : ''}`);
   console.log(LOOPBACK ? '이 컴퓨터에서만 열려요. 이 창을 닫거나 Ctrl+C 를 누르면 꺼져요.' : `같은 네트워크의 다른 컴퓨터에서도 열려요(${HOST}). 내부 주소는 열지 않아요.`);
   if (records) console.log(`검사 기록 → ${records.file}`);
   if (OPEN) openBrowser(URL_HERE);
