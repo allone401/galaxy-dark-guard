@@ -1,7 +1,7 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
 import { openRecords, newId } from './records.js';
-import { cleanVerdict, KIND_NAMES } from './records-core.js';
+import { cleanVerdict, KIND_NAMES, isDemoUrl } from './records-core.js';
 
 const DEVICES = [
   { key: 'orig', mode: 'orig', title: '시안', sub: '', w: 390, h: 844, pad: 0 },
@@ -448,6 +448,7 @@ function startInspection(url, via, source) {
   clearTimeout(inspTimer); clearTimeout(inspSettle); inspSettle = 0;
   if (picking) setPicking(false);
   /* 라이브러리가 없어 프록시로 다시 여는 건 같은 검사다 */
+  if (isDemoUrl(url)) { insp = null; return; }   // 내장 데모는 목업 — 기록하지 않는다
   if (source !== 'continue' || !insp || insp.outcome !== 'pending') {
     insp = { id: newId(), at: new Date().toISOString(), url, source: source === 'continue' ? 'open' : source, outcome: 'pending', reason: '' };
   }
@@ -525,6 +526,13 @@ async function setVerdict(v, verdict) {
 function renderJudge() {
   const list = $('#judge-list');
   if (!list) return;
+  if (isDemoUrl(state.url)) {
+    list.innerHTML = '';
+    $('#judge-count').textContent = '';
+    $('#judge-state').textContent = '데모 화면은 목업이라 대조 · 기록하지 않아요';
+    $('#judge-pick').disabled = true;
+    return;
+  }
   const ctx = judgeContext();
   $('#judge-pick').disabled = !ctx || !records;
   if (!ctx) {
@@ -1077,6 +1085,7 @@ function showUrl(url) {
 function syncClear() { $('#url-clear').hidden = !urlInput.value; }
 $('#url-form').addEventListener('submit', (e) => {
   e.preventDefault();
+  if (!urlInput.value.trim()) { urlInput.focus(); return; }   // 빈 주소는 데모로 열지 않는다
   try {
     const url = normalize(urlInput.value);
     showUrl(url);
@@ -1254,11 +1263,10 @@ $('#landing-form').addEventListener('submit', (e) => {
   try { enter(normalize(raw)); } catch (err) { $('#landing-url').setCustomValidity('주소가 올바르지 않아요'); $('#landing-url').reportValidity(); }
 });
 $('#landing-url').addEventListener('input', (e) => e.target.setCustomValidity(''));
-$('#landing-demo').addEventListener('click', () => enter(normalize('')));
 const start = new URLSearchParams(location.search).get('url');
-if (start) {
-  let first;
-  try { first = normalize(start); } catch (e) { first = normalize(''); }
+let first = null;
+if (start) { try { first = normalize(start); } catch (e) { first = null; } }
+if (first) {
   enter(first);
 } else {
   document.body.classList.add('is-landing');

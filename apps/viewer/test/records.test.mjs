@@ -129,3 +129,19 @@ test('요청 검사 — 이 서버 화면에서 온 요청만 받는다', () => 
   assert.ok(checkRecordsRequest(req({ 'sec-fetch-site': 'cross-site' }, 'GET'), 5178));   // 다른 사이트에서 읽기
   assert.equal(checkRecordsRequest(req({ origin: undefined, 'content-type': undefined }, 'GET'), 5178), null);
 });
+
+import { isDemoUrl } from '../records-core.js';
+
+test('내장 데모(Nightfall Pass)는 목업 — 기록하지 않고, 이미 쌓인 것도 읽을 때 뺀다', () => {
+  for (const u of ['http://localhost:5178/demo/', 'http://127.0.0.1:5190/demo/?gdg=sim', 'http://localhost:5183/demo', 'http://localhost:5178/demo/|Nightfall Pass']) assert.equal(isDemoUrl(u), true, u);
+  for (const u of ['http://localhost:3000/demo/page', 'https://shop.example.com/demo/', 'http://localhost:3000/', 'https://demo.example.com/']) assert.equal(isDemoUrl(u), false, u);
+  const r = emptyRecords();
+  assert.equal(upsertInspection(r, { id: 'd', url: 'http://localhost:5190/demo/', outcome: 'ok' }), null);
+  assert.equal(upsertVerdict(r, verdict('x', 'hit', { screenKey: 'http://localhost:5190/demo/?gdg=sim|Nightfall Pass' })), null);
+  const old = normalizeRecords({
+    inspections: [{ id: 'd', url: 'http://localhost:5190/demo/', outcome: 'ok' }, { id: 'real', url: 'https://shop.example.com/', outcome: 'ok' }],
+    verdicts: [verdict('demo-el', 'hit', { screenKey: 'http://localhost:5190/demo/|Nightfall Pass' }), verdict('real-el', 'miss')]
+  });
+  assert.deepEqual(old.inspections.map((x) => x.id), ['real']);
+  assert.deepEqual(old.verdicts.map((v) => v.sel), ['real-el']);
+});

@@ -40,8 +40,14 @@ export function serviceOf(raw) {
   try { return new URL(raw).host.slice(0, 120); } catch (e) { return ''; }
 }
 
+/* 내장 데모(examples/demo · Nightfall Pass)는 목업이라 검사 기록 · 판정에 넣지 않는다.
+   뷰어가 /demo/ 로 띄우는 주소 — 이 컴퓨터(localhost · 127.0.0.1)의 /demo/ 경로 */
+export const DEMO_URL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\/demo\/?(?:[?#|]|$)/i;   // 판정 열쇠는 '주소|제목' 이라 | 도 끝으로 본다
+export const isDemoUrl = (u) => DEMO_URL.test(String(u || ''));
+
 export function cleanInspection(x) {
   if (!x || typeof x !== 'object') return null;
+  if (isDemoUrl(x.url)) return null;
   const id = str(x.id, 40);
   const url = cleanUrl(x.url);
   if (!id || !url) return null;
@@ -71,6 +77,7 @@ export function verdictKey(v) {
 
 export function cleanVerdict(x) {
   if (!x || typeof x !== 'object') return null;
+  if (isDemoUrl(x.screenKey)) return null;   // 판정 열쇠의 화면 주소가 데모면
   const service = str(x.service, 120);
   const sel = str(x.sel, 200);
   if (!service || !sel) return null;
