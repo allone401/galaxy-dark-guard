@@ -39,12 +39,13 @@
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7M6.5 7l.8 11.6a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M14.5 5.5l4 4M4.5 19.5l1-4.5L15.8 4.7a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5l-4.5 1Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6M19.5 4.5 11 13M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
-  <!-- 시작 — 주소만 -->
-  <section class="landing" id="landing" aria-label="시작" hidden>
-    <div class="landing__in">
+  <!-- 처음 쓰는 사람 — ① 소개 → ② 서비스 등록. 기록이 있는 사람은 홈(#home)으로 바로 간다 -->
+  <section class="landing" id="landing" aria-label="시작하기" hidden>
+    <div class="landing__in" id="setup-intro">
       <!-- 예시 — 데모 화면을 대응 전 · 후 두 겹으로 띄우고 손잡이로 나눠 본다 -->
       <figure class="ex" id="ex" aria-label="예시: 갤럭시 어둡게 보기에서 대응 전과 대응 후">
         <div class="ex__view" id="ex-view">
@@ -61,18 +62,23 @@
       <span class="landing__mark" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="var(--brand-navy)"/><path d="M21.5 19.6A7.5 7.5 0 1 1 12.4 10.5a6 6 0 0 0 9.1 9.1Z" fill="#fff"/><circle cx="22" cy="10" r="2.5" fill="var(--color-blue-60)"/></svg></span>
       <h1 class="landing__title">Galaxy Dark Guard</h1>
       <p class="landing__lead">삼성 인터넷 '어둡게 보기'에서 우리 화면이 어떻게 보이는지 확인해요</p>
-      <form class="landing__form" id="landing-form">
-        <label class="sr" for="landing-url">비교할 주소</label>
-        <div class="field field--lg">
-          <svg class="field__icon" aria-hidden="true"><use href="#i-link"/></svg>
-          <input id="landing-url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://우리-서비스.com">
-        </div>
-        <button type="submit" class="btn btn--solid btn--accent btn--lg">비교하기</button>
-      </form>
-      <div class="landing__links">
-        <a class="link-btn" href="dashboard.html">검사 기록 · 정확도</a>
-      </div>
+      <button type="button" class="btn btn--solid btn--accent btn--lg landing__go" id="setup-go">시작하기</button>
+      <p class="steps" aria-label="1단계 / 2단계"><i class="is-on"></i><i></i></p>
     </div>
+
+    <form class="setup" id="setup" novalidate hidden>
+      <p class="setup__kicker">2 / 2 · 서비스 등록</p>
+      <h1 class="setup__title" tabindex="-1">검사할 서비스를 알려 주세요</h1>
+      <p class="setup__lead">등록해 두면 다음부터는 주소를 붙여 넣지 않고, 홈에서 눌러 바로 비교해요.<br>나중에 홈에서 언제든 더하거나 뺄 수 있어요.</p>
+      <ol class="setup__rows" id="setup-rows"></ol>
+      <button type="button" class="setup__more" id="setup-more"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>서비스 하나 더</button>
+      <p class="setup__err" id="setup-err" role="alert" hidden></p>
+      <div class="setup__btns">
+        <button type="button" class="btn btn--outline btn--assistive btn--lg" id="setup-back">이전</button>
+        <button type="submit" class="btn btn--solid btn--accent btn--lg" id="setup-save">등록하고 시작하기</button>
+      </div>
+      <p class="setup__hint">개발 중인 화면(localhost)도 돼요. 주소는 내 컴퓨터에만 저장되고 팀 기록에는 올라가지 않아요.</p>
+    </form>
   </section>
 
   <header class="appbar">
@@ -101,26 +107,42 @@
     </div>
   </header>
 
-  <div class="toolbar" role="toolbar" aria-label="비교 설정">
-    <div class="seg" role="group" aria-labelledby="seg-label">
-      <span class="toolbar__label" id="seg-label">대응 코드</span>
-      <div class="seg__track">
-        <button type="button" class="chip" data-view="before" aria-pressed="false" title="대응 코드를 끈 갤럭시">대응 전</button>
-        <button type="button" class="chip is-active" data-view="compare" aria-pressed="true" title="왼쪽 대응 전 · 오른쪽 대응 후">비교</button>
-        <button type="button" class="chip" data-view="after" aria-pressed="false" title="대응 코드를 켠 갤럭시">대응 후</button>
+  <!-- 홈 — 내 서비스. 카드를 누르면 바로 비교, 다른 주소는 위 주소칸에 -->
+  <section class="home" id="home" aria-labelledby="home-title" hidden>
+    <div class="home__in">
+      <div class="home__head">
+        <div>
+          <h1 class="home__title" id="home-title">내 서비스</h1>
+          <p class="home__sub" id="home-sub"></p>
+        </div>
+        <button type="button" class="btn btn--outline btn--secondary btn--md" id="svc-add"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>서비스 추가</button>
+      </div>
+      <p class="home__note" id="home-note" role="status" hidden></p>
+      <ul class="svcs" id="svcs"></ul>
+      <div class="home__empty" id="home-empty" hidden>
+        <b>홈에 띄울 서비스가 없어요</b>
+        <span>서비스를 추가하거나, 위 주소칸에 주소를 넣어 바로 비교해 보세요.</span>
       </div>
     </div>
-    <div class="toolbar__end">
-      <div class="status" id="status" role="status" aria-live="polite"></div>
-      <button class="btn btn--text btn--assistive btn--sm btn--icon" id="reload" type="button" aria-label="다시 불러오기" title="다시 불러오기">
-        <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
-      </button>
-    </div>
-  </div>
+  </section>
 
   <main class="workspace">
     <section class="stage-area" aria-label="기기 비교">
-      <div class="stage-bar">
+      <div class="stage-bar" role="toolbar" aria-label="비교 설정">
+        <div class="seg stage-bar__start" role="group" aria-labelledby="seg-label">
+          <span class="toolbar__label" id="seg-label">대응 코드</span>
+          <div class="seg__track">
+            <button type="button" class="chip" data-view="before" aria-pressed="false" title="대응 코드를 끈 갤럭시">대응 전</button>
+            <button type="button" class="chip is-active" data-view="compare" aria-pressed="true" title="왼쪽 대응 전 · 오른쪽 대응 후">비교</button>
+            <button type="button" class="chip" data-view="after" aria-pressed="false" title="대응 코드를 켠 갤럭시">대응 후</button>
+          </div>
+        </div>
+        <div class="stage-bar__end">
+          <div class="status" id="status" role="status" aria-live="polite"></div>
+          <button class="btn btn--text btn--assistive btn--sm btn--icon" id="reload" type="button" aria-label="다시 불러오기" title="다시 불러오기">
+            <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+          </button>
+        </div>
         <div class="opts" role="group" aria-label="비교 옵션">
           <button type="button" class="chip opt is-active" data-opt="risk" aria-pressed="true"><svg class="opt__check" aria-hidden="true"><use href="#i-check"/></svg>위험 표시</button>
           <button type="button" class="chip opt is-active" data-opt="kept" aria-pressed="true"><svg class="opt__check" aria-hidden="true"><use href="#i-check"/></svg>바뀐 곳 표시</button>
@@ -244,6 +266,23 @@
       </div>
     </div>
   </div>
+
+  <!-- 서비스 추가 · 고치기 -->
+  <dialog class="svc-dlg" id="svc-dlg" aria-labelledby="svc-dlg-title">
+    <form class="svc-dlg__in" id="svc-form" novalidate>
+      <h2 id="svc-dlg-title">서비스 추가</h2>
+      <label class="svc-dlg__label" for="svc-url">주소</label>
+      <div class="field"><svg class="field__icon" aria-hidden="true"><use href="#i-link"/></svg><input id="svc-url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://우리-서비스.com"></div>
+      <label class="svc-dlg__label" for="svc-name">이름 <span>선택</span></label>
+      <div class="field"><input id="svc-name" type="text" maxlength="40" placeholder="예: 이벤트 앱 — 비우면 주소로 보여요"></div>
+      <p class="svc-dlg__err" id="svc-err" role="alert" hidden></p>
+      <div class="svc-dlg__btns">
+        <button type="button" class="btn btn--text btn--assistive btn--md" id="svc-hide" hidden><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>홈에서 빼기</button>
+        <button type="button" class="btn btn--outline btn--assistive btn--md" id="svc-cancel">취소</button>
+        <button type="submit" class="btn btn--solid btn--accent btn--md">저장</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="fix" id="fix-dialog" aria-labelledby="fix-title">
     <form method="dialog" class="fix__in">

@@ -3,7 +3,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, emptyTeam, normalizeTeam, upsertMember, removeMember } from '../apps/viewer/records-core.js';
+import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, upsertService, emptyTeam, normalizeTeam, upsertMember, removeMember } from '../apps/viewer/records-core.js';
 
 export function recordsDir() {
   return process.env.GDG_HOME || join(homedir(), '.galaxy-dark-guard');
@@ -37,7 +37,9 @@ export function createRecordsStore(dir = recordsDir()) {
     async read() { return load(); },
     async putInspection(x) { await load(); const r = upsertInspection(data, x); if (r) await save(); return r; },
     async putVerdict(x) { await load(); const r = upsertVerdict(data, x); if (r) await save(); return r; },
-    async clear() { data = emptyRecords(); await save(); return data; }
+    async putService(x) { await load(); const r = upsertService(data, x); if (r) await save(); return r; },
+    /* 기록을 지워도 내 서비스 목록(설정)은 남긴다 */
+    async clear() { await load(); data = { ...emptyRecords(), services: data.services }; await save(); return data; }
   };
 }
 
@@ -164,6 +166,9 @@ export async function handleRecords(req, res, store, port, team, sync) {
     const r = await store.putVerdict(body);
     if (r && sync) sync.schedule();
     json(res, r ? 200 : 400, r ? { ok: true, verdict: r } : { error: '판정 형식이 아니에요' });
+  } else if (path === '/api/records/service') {
+    const r = await store.putService(body);
+    json(res, r ? 200 : 400, r ? { ok: true, service: r } : { error: '서비스 주소가 올바르지 않거나 너무 많아요' });
   } else if (path === '/api/records/clear') {
     if (!body || body.confirm !== true) { json(res, 400, { error: '지우려면 확인이 필요해요' }); return true; }
     await store.clear();

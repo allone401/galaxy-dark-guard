@@ -21,7 +21,7 @@
   --font-body2-size: 15px;     --font-body2-lh: 1.5;      --font-body2-ls: 0;
   --font-label1-size: 14px;    --font-label1-lh: 1.45;    --font-label1-ls: 0.01em;
   --font-label2-size: 13px;    --font-label2-lh: 1.4;     --font-label2-ls: 0.01em;
-  --font-caption1-size: 12px;  --font-caption1-lh: 1.35;  --font-caption1-ls: 0.02em;
+  --font-caption1-size: 12.5px; --font-caption1-lh: 1.4;  --font-caption1-ls: 0.01em;
 
   --font-label1-regular: var(--font-weight-regular);
   --font-label1-medium: var(--font-weight-medium);
@@ -38,7 +38,7 @@
   --radius-20: 20px; --radius-24: 24px; --radius-full: 9999px;
 }
 
-/* ── 색 (라이트) ───────────────────────────────────── */
+/* ── 색 (라이트) — 차가운 회색 바탕, 파랑 하나만 강조 ─────────── */
 :root, :root[data-theme="light"] {
   --static-white: #FFFFFF;
   --brand-navy: #0E1B3D;
@@ -46,84 +46,84 @@
 
   --bg-layer-default: #FFFFFF;
   --bg-layer-floating: #FFFFFF;
-  --bg-layer-basement: #F3F4F7;
-  --bg-layer-overlay: rgba(14, 16, 22, 0.48);
-  --bg-neutral-weak-alpha: rgba(96, 104, 120, 0.08);
-  --bg-neutral-subtle-alpha: rgba(96, 104, 120, 0.14);
-  --bg-neutral-contrast-alpha: rgba(18, 20, 26, 0.72);
-  --bg-neutral-muted: #ECEEF2;
-  --bg-neutral-inverted: #191B20;
+  --bg-layer-basement: #F2F4F8;
+  --bg-layer-overlay: rgba(12, 16, 28, 0.48);
+  --bg-neutral-weak-alpha: rgba(70, 86, 120, 0.07);
+  --bg-neutral-subtle-alpha: rgba(70, 86, 120, 0.12);
+  --bg-neutral-contrast-alpha: rgba(14, 18, 28, 0.72);
+  --bg-neutral-muted: #EBEEF4;
+  --bg-neutral-inverted: #161A23;
   --bg-brand-weak: rgba(47, 123, 255, 0.10);
   --bg-brand-solid: #2F7BFF;
   --bg-positive-weak: rgba(18, 150, 82, 0.10);
-  --bg-negative-weak: rgba(226, 54, 62, 0.10);
+  --bg-negative-weak: rgba(226, 54, 62, 0.09);
   --bg-negative-solid: #E2363E;
   --bg-cautionary-weak: rgba(214, 128, 0, 0.12);
 
-  --fg-neutral-default: #191B20;
-  --fg-neutral-subtle: #5A606B;
-  --fg-neutral-muted: #7B818C;
-  --fg-neutral-placeholder: #A4A9B2;
+  --fg-neutral-default: #161A23;
+  --fg-neutral-subtle: #525B6C;
+  --fg-neutral-muted: #707A8C;
+  --fg-neutral-placeholder: #A0A7B4;
   --fg-neutral-inverted: #FFFFFF;
   --fg-brand-default: #1F6BF0;
-  --fg-positive-default: #129652;
-  --fg-negative-default: #E2363E;
-  --fg-cautionary-default: #B86E00;
+  --fg-positive-default: #12884B;
+  --fg-negative-default: #D92F38;
+  --fg-cautionary-default: #A86400;
 
-  --line-neutral-default: #D4D7DD;
-  --line-neutral-subtle: #E6E8EC;
-  --line-neutral-subtle-alpha: rgba(96, 104, 120, 0.16);
-  --line-neutral-inactive: #E6E8EC;
+  --line-neutral-default: #D3D8E1;
+  --line-neutral-subtle: #E5E8EE;
+  --line-neutral-subtle-alpha: rgba(70, 86, 120, 0.14);
+  --line-neutral-inactive: #E5E8EE;
   --line-brand-default: #2F7BFF;
-  --line-positive-default: #129652;
+  --line-positive-default: #12884B;
 
-  --shadow-s: 0 1px 2px rgba(16, 20, 30, 0.08);
-  --shadow-md: 0 4px 12px rgba(16, 20, 30, 0.10);
-  --shadow-lg: 0 8px 24px rgba(16, 20, 30, 0.14);
-  --shadow-xl: 0 16px 40px rgba(16, 20, 30, 0.18);
+  --shadow-s: 0 1px 2px rgba(14, 22, 40, 0.06), 0 0 0 0.5px rgba(14, 22, 40, 0.04);
+  --shadow-md: 0 4px 14px rgba(14, 22, 40, 0.08);
+  --shadow-lg: 0 10px 28px rgba(14, 22, 40, 0.12);
+  --shadow-xl: 0 18px 44px rgba(14, 22, 40, 0.16);
 }
 
-/* ── 색 (다크) ─────────────────────────────────────── */
+/* ── 색 (다크) — 깊은 남색 밤하늘. 바탕 · 패널 · 떠 있는 층을 밝기로 나눈다 ── */
 :root[data-theme="dark"] {
-  --color-blue-60: #3D86FF;
+  --color-blue-60: #4A8BFF;
 
-  --bg-layer-default: #17181B;
-  --bg-layer-floating: #212226;
-  --bg-layer-basement: #0F1012;
-  --bg-layer-overlay: rgba(0, 0, 0, 0.6);
-  --bg-neutral-weak-alpha: rgba(255, 255, 255, 0.07);
-  --bg-neutral-subtle-alpha: rgba(255, 255, 255, 0.11);
-  --bg-neutral-contrast-alpha: rgba(10, 11, 13, 0.78);
-  --bg-neutral-muted: #2A2C31;
-  --bg-neutral-inverted: #F4F5F7;
-  --bg-brand-weak: rgba(77, 148, 255, 0.16);
-  --bg-brand-solid: #3D86FF;
-  --bg-positive-weak: rgba(58, 204, 122, 0.14);
-  --bg-negative-weak: rgba(255, 92, 98, 0.14);
+  --bg-layer-default: #11141B;
+  --bg-layer-floating: #1A1E28;
+  --bg-layer-basement: #0A0C11;
+  --bg-layer-overlay: rgba(2, 4, 10, 0.64);
+  --bg-neutral-weak-alpha: rgba(170, 190, 255, 0.06);
+  --bg-neutral-subtle-alpha: rgba(170, 190, 255, 0.10);
+  --bg-neutral-contrast-alpha: rgba(6, 8, 14, 0.8);
+  --bg-neutral-muted: #222735;
+  --bg-neutral-inverted: #F1F4FA;
+  --bg-brand-weak: rgba(74, 139, 255, 0.16);
+  --bg-brand-solid: #4A8BFF;
+  --bg-positive-weak: rgba(58, 204, 122, 0.13);
+  --bg-negative-weak: rgba(255, 92, 98, 0.13);
   --bg-negative-solid: #F0454D;
   --bg-cautionary-weak: rgba(255, 170, 64, 0.14);
 
-  --fg-neutral-default: #F4F5F7;
-  --fg-neutral-subtle: #AAAFB8;
-  --fg-neutral-muted: #878C96;
-  --fg-neutral-placeholder: #666B75;
-  --fg-neutral-inverted: #17181B;
-  --fg-brand-default: #5E9CFF;
-  --fg-positive-default: #3ACC7A;
-  --fg-negative-default: #FF5C62;
-  --fg-cautionary-default: #FFAA40;
+  --fg-neutral-default: #EDF0F6;
+  --fg-neutral-subtle: #AEB5C4;
+  --fg-neutral-muted: #8890A0;
+  --fg-neutral-placeholder: #5E6575;
+  --fg-neutral-inverted: #11141B;
+  --fg-brand-default: #74A7FF;
+  --fg-positive-default: #45D184;
+  --fg-negative-default: #FF6A70;
+  --fg-cautionary-default: #FFB252;
 
-  --line-neutral-default: #3C3F46;
-  --line-neutral-subtle: #2C2E33;
-  --line-neutral-subtle-alpha: rgba(255, 255, 255, 0.09);
-  --line-neutral-inactive: #2A2C30;
-  --line-brand-default: #4D94FF;
-  --line-positive-default: #3ACC7A;
+  --line-neutral-default: #323849;
+  --line-neutral-subtle: #222734;
+  --line-neutral-subtle-alpha: rgba(170, 190, 255, 0.10);
+  --line-neutral-inactive: #262B38;
+  --line-brand-default: #5B97FF;
+  --line-positive-default: #45D184;
 
-  --shadow-s: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.4);
-  --shadow-xl: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --shadow-s: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --shadow-xl: 0 18px 44px rgba(0, 0, 0, 0.55);
 }
 
 /* ── 아이콘 — 24 격자 선 아이콘, 글자색을 따른다 ─────────── */
@@ -235,3 +235,19 @@
 .chip:active:not(:disabled)::after { opacity: 0.12; }
 .chip:focus-visible { box-shadow: 0 0 0 2px var(--line-brand-default); }
 .chip:disabled { cursor: not-allowed; opacity: 0.5; }
+
+/* ═══ 제품 톤 — 알약 대신 살짝 둥근 사각형, 머리카락 선, 정돈된 글자 ═══
+   크기 단계마다 둥글기를 정한다: 작은 것 6 · 칩 8 · 버튼 10 · 큰 버튼 12 · 카드 12 */
+:root { --radius-control: 10px; --radius-card: 12px; }
+body { font-feature-settings: "tnum" 0; text-rendering: optimizeLegibility; }
+.btn { border-radius: var(--radius-control); font-weight: var(--font-weight-semibold); letter-spacing: -0.005em; }
+.btn--sm { border-radius: 8px; }
+.btn--lg { border-radius: 12px; }
+.btn--icon.btn--md, .btn--icon.btn--sm { border-radius: var(--radius-control); }
+/* 겉선은 1px 머리카락 선, 누르면 살짝 */
+.btn--outline { box-shadow: inset 0 0 0 1px var(--line-neutral-default); }
+.btn--solid.btn--accent { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(10, 40, 110, 0.25); }
+.btn::after { transition: opacity 0.12s ease; }
+.btn:hover:not(:disabled)::after { opacity: 0.07; }
+.chip { height: 30px; padding: 0 var(--space-12); border-radius: 8px; font-size: var(--font-label2-size); font-weight: var(--font-weight-medium); letter-spacing: 0; }
+.chip[aria-pressed="true"], .chip.is-active { font-weight: var(--font-weight-semibold); }

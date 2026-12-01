@@ -1,7 +1,8 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
 import { openRecords, newId } from './records.js';
-import { cleanVerdict, KIND_NAMES, isDemoUrl } from './records-core.js';
+import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf } from './records-core.js';
+import { listServices, isFirstRun, ago, summaryLine, STATUS } from './services.js';
 
 const DEVICES = [
   { key: 'orig', mode: 'orig', title: '시안', sub: '', w: 390, h: 844, pad: 0 },
@@ -442,7 +443,7 @@ let insp = null;
 let inspTimer = 0, inspSettle = 0;
 const INSPECT_LIMIT = 20000;   // 라이브러리 확인(3.5초) + 프록시 응답(최대 10초) + 시뮬레이터 여유
 const FRAME_NAMES = { orig: '시안', ios: 'iPhone', gfix: 'Galaxy(대응 후)', graw: 'Galaxy(대응 전)' };
-openRecords().then((r) => { records = r; saveInspection(); renderJudge(); });
+const recordsReady = openRecords().then((r) => { records = r; saveInspection(); renderJudge(); return r; });
 
 function startInspection(url, via, source) {
   clearTimeout(inspTimer); clearTimeout(inspSettle); inspSettle = 0;
@@ -1088,8 +1089,9 @@ $('#url-form').addEventListener('submit', (e) => {
   if (!urlInput.value.trim()) { urlInput.focus(); return; }   // 빈 주소는 데모로 열지 않는다
   try {
     const url = normalize(urlInput.value);
-    showUrl(url);
     urlInput.blur();
+    if (document.body.classList.contains('is-home')) { enter(url, { push: true }); return; }
+    showUrl(url);
     load(url);
   } catch (err) { setStatus('주소가 올바르지 않아요'); }
 });
@@ -1248,29 +1250,213 @@ const example = (() => {
   };
 })();
 
-function enter(url) {
-  document.body.classList.remove('is-landing');
+/* ═══ 시작 — 주소가 있으면 바로 비교, 없으면 기록을 보고 홈(내 서비스) 또는 처음 설정으로 ═══ */
+function enter(url, { push = false } = {}) {
+  /* 홈에서 들어가면 뒤로 가기로 홈에 돌아오게 한 칸 쌓는다(load 가 이 칸의 주소를 채운다) */
+  if (push) history.pushState({ gdg: 'viewer' }, '', '?url=' + encodeURIComponent(url));
+  document.body.classList.remove('is-landing', 'is-home');
   $('#landing').hidden = true;
+  $('#home').hidden = true;
   example.stop();
   showUrl(url);
   load(url);
   requestAnimationFrame(fit);
 }
-$('#landing-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const raw = $('#landing-url').value.trim();
-  if (!raw) { $('#landing-url').focus(); return; }
-  try { enter(normalize(raw)); } catch (err) { $('#landing-url').setCustomValidity('주소가 올바르지 않아요'); $('#landing-url').reportValidity(); }
+window.addEventListener('popstate', () => {
+  /* 비교 화면에서 뒤로 — 주소가 없는 칸이면 홈을 다시 그린다 */
+  if (!new URLSearchParams(location.search).get('url')) location.reload();
 });
-$('#landing-url').addEventListener('input', (e) => e.target.setCustomValidity(''));
+
+/* ── 처음 설정 — ① 소개 ② 서비스 등록 ── */
+function showSetup(step = 1) {
+  document.body.classList.remove('is-home');
+  document.body.classList.add('is-landing');
+  $('#home').hidden = true;
+  $('#landing').hidden = false;
+  $('#setup-intro').hidden = step !== 1;
+  $('#setup').hidden = step !== 2;
+  if (step === 1) { example.start(); $('#setup-go').focus(); }
+  else {
+    example.stop();
+    if (!$('#setup-rows').children.length) addSetupRow();
+    $('#setup .setup__title').focus();
+  }
+}
+function addSetupRow(focus = false) {
+  const rows = $('#setup-rows');
+  if (rows.children.length >= 8) return;
+  const n = rows.children.length + 1;
+  const li = document.createElement('li');
+  li.className = 'setup__row';
+  li.innerHTML = `
+    <div class="field setup__url"><svg class="field__icon" aria-hidden="true"><use href="#i-link"/></svg><input type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://우리-서비스.com" aria-label="서비스 주소 ${n}"></div>
+    <div class="field setup__name"><input type="text" maxlength="40" placeholder="이름 (선택) — 예: 이벤트 앱" aria-label="서비스 이름 ${n}"></div>
+    <button type="button" class="btn btn--text btn--assistive btn--md btn--icon setup__rm" aria-label="${n}번째 줄 지우기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>`;
+  li.querySelector('.setup__rm').addEventListener('click', () => {
+    li.remove();
+    if (!rows.children.length) addSetupRow(true);
+    syncSetupRows();
+  });
+  li.querySelector('.setup__url input').addEventListener('input', () => { li.classList.remove('is-bad'); $('#setup-err').hidden = true; });
+  rows.append(li);
+  syncSetupRows();
+  if (focus) li.querySelector('input').focus();
+}
+function syncSetupRows() {
+  const rows = [...$('#setup-rows').children];
+  rows.forEach((li) => { li.querySelector('.setup__rm').hidden = rows.length === 1; });
+  $('#setup-more').hidden = rows.length >= 8;
+}
+/* 주소를 기록 형식(출처 + 경로)으로 — 내장 데모 · 이상한 주소는 받지 않는다 */
+function serviceUrl(raw) {
+  let url = '';
+  try { url = cleanUrl(normalize(raw)); } catch (e) { url = ''; }
+  if (!url) return { error: '주소가 올바르지 않아요' };
+  if (isDemoUrl(url)) return { error: '내장 데모 주소는 등록할 수 없어요' };
+  return { url };
+}
+$('#setup-go').addEventListener('click', () => showSetup(2));
+$('#setup-back').addEventListener('click', () => showSetup(1));
+$('#setup-more').addEventListener('click', () => addSetupRow(true));
+$('#setup').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#setup-err');
+  const picks = [];
+  let bad = null;
+  for (const li of $('#setup-rows').children) {
+    const raw = li.querySelector('.setup__url input').value.trim();
+    const name = li.querySelector('.setup__name input').value.trim();
+    li.classList.remove('is-bad');
+    if (!raw) continue;
+    const r = serviceUrl(raw);
+    if (r.error) { li.classList.add('is-bad'); bad = bad || { li, msg: r.error }; continue; }
+    picks.push({ url: r.url, name });
+  }
+  if (bad) { err.textContent = bad.msg; err.hidden = false; bad.li.querySelector('input').focus(); return; }
+  if (!picks.length) { err.textContent = '주소를 하나 이상 넣어 주세요'; err.hidden = false; $('#setup-rows input').focus(); return; }
+  const btn = $('#setup-save');
+  btn.disabled = true;
+  try {
+    const r = await recordsReady;
+    /* 홈은 최근 것부터 — 적은 순서대로 보이게 첫 줄을 가장 나중 시각으로 */
+    const t0 = Date.now();
+    for (const [i, p] of picks.entries()) await r.putService({ ...p, addedAt: new Date(t0 - i * 1000).toISOString() });
+    const n = new Set(picks.map((p) => serviceOf(p.url))).size;
+    showHome(`서비스 ${n}개를 등록했어요. 카드를 눌러 첫 비교를 시작해 보세요.`);
+  } catch (e2) {
+    err.textContent = '저장하지 못했어요 — 서버가 켜져 있는지 확인해 주세요'; err.hidden = false;
+  } finally { btn.disabled = false; }
+});
+
+/* ── 홈 — 내 서비스 ── */
+/* '이벤트 앱을' · '예시 사이트를' — 끝 글자에 받침이 있으면 을, 없으면 를. 한글이 아니면 둘 다 */
+function eul(word) {
+  const c = String(word).trim().slice(-1).charCodeAt(0);
+  if (c >= 0xAC00 && c <= 0xD7A3) return word + ((c - 0xAC00) % 28 ? '을' : '를');
+  return word + '을(를)';
+}
+const TONE_CLASS = { neutral: '', negative: ' is-negative', cautionary: ' is-cautionary', positive: ' is-positive' };
+function initialOf(name) { return (String(name).replace(/^https?:\/\//, '').trim()[0] || '?').toUpperCase(); }
+function hueOf(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+function showHome(note = '') {
+  document.body.classList.remove('is-landing');
+  document.body.classList.add('is-home');
+  $('#landing').hidden = true;
+  $('#home').hidden = false;
+  example.stop();
+  showUrl('');
+  renderHome();
+  const el = $('#home-note');
+  el.textContent = note;
+  el.hidden = !note;
+}
+function renderHome() {
+  const cards = records ? listServices(records.data) : [];
+  const now = Date.now();
+  const need = cards.filter((c) => c.attention).length;
+  const fresh = cards.filter((c) => c.status === 'new').length;
+  $('#home-sub').textContent = !cards.length ? ''
+    : `서비스 ${cards.length}개` + (need ? ` · 손볼 곳이 있는 서비스 ${need}개` : fresh ? ` · 아직 비교 전 ${fresh}개` : ' · 모두 괜찮아요');
+  $('#home-empty').hidden = cards.length > 0;
+  const list = $('#svcs');
+  list.innerHTML = cards.map((c, i) => {
+    const st = STATUS[c.status];
+    const tag = c.status === 'remaining' ? `${st.label} ${c.last.after}` : st.label;
+    const when = c.lastAt ? `${ago(c.lastAt, now)} 비교` : '등록만 했어요';
+    const shown = c.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
+    return `<li class="svc${c.attention ? ' is-attention' : ''}">
+      <button type="button" class="svc__open" data-i="${i}" aria-label="${esc(c.name)} 비교하기">
+        <span class="svc__top">
+          <span class="svc__mark" style="--h:${hueOf(c.service)}" aria-hidden="true">${esc(initialOf(c.name))}</span>
+          <span class="svc__tag${TONE_CLASS[st.tone]}">${esc(tag)}</span>
+        </span>
+        <b class="svc__name">${esc(c.name)}</b>
+        ${shown !== c.name ? `<span class="svc__url">${esc(shown)}</span>` : ''}
+        <span class="svc__line">${esc(summaryLine(c))}</span>
+        <span class="svc__meta"><span>${esc(when)}</span>${c.inspections ? `<span>검사 ${c.inspections}번</span>` : ''}${c.last && c.last.outcome === 'ok' && !c.judged ? '<span>실기기 대조 전</span>' : ''}</span>
+        <span class="svc__go" aria-hidden="true">비교하기 →</span>
+      </button>
+      <button type="button" class="svc__edit" data-i="${i}" aria-label="${esc(c.name)} 고치기" title="이름 · 주소 고치기"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+    </li>`;
+  }).join('');
+  list.querySelectorAll('.svc__open').forEach((b) => b.addEventListener('click', () => {
+    const c = cards[+b.dataset.i];
+    try { enter(normalize(c.url), { push: true }); } catch (e) { /* 등록할 때 이미 걸렀다 */ }
+  }));
+  list.querySelectorAll('.svc__edit').forEach((b) => b.addEventListener('click', () => openServiceDialog(cards[+b.dataset.i])));
+}
+
+/* ── 서비스 추가 · 고치기 ── */
+const svcDlg = $('#svc-dlg');
+let editing = null;
+function openServiceDialog(card = null) {
+  editing = card;
+  $('#svc-dlg-title').textContent = card ? '서비스 고치기' : '서비스 추가';
+  $('#svc-url').value = card ? card.url : '';
+  $('#svc-name').value = card && card.named ? card.name : '';
+  $('#svc-hide').hidden = !card;
+  $('#svc-err').hidden = true;
+  svcDlg.showModal();
+  (card ? $('#svc-name') : $('#svc-url')).focus();
+}
+$('#svc-add').addEventListener('click', () => openServiceDialog());
+$('#svc-cancel').addEventListener('click', () => svcDlg.close());
+$('#svc-url').addEventListener('input', () => { $('#svc-err').hidden = true; });
+$('#svc-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#svc-err');
+  const r = serviceUrl($('#svc-url').value.trim());
+  if (!$('#svc-url').value.trim()) { err.textContent = '주소를 넣어 주세요'; err.hidden = false; $('#svc-url').focus(); return; }
+  if (r.error) { err.textContent = r.error; err.hidden = false; $('#svc-url').focus(); return; }
+  try {
+    const store = await recordsReady;
+    /* 주소의 서비스(호스트)를 바꿨으면 예전 카드는 홈에서 뺀다 — 검사 기록은 그대로 */
+    if (editing && serviceOf(r.url) !== editing.service) await store.putService({ url: editing.url, hidden: true });
+    const saved = await store.putService({ url: r.url, name: $('#svc-name').value.trim(), addedAt: new Date().toISOString() });
+    if (!saved) { err.textContent = '서비스는 60개까지 둘 수 있어요'; err.hidden = false; return; }
+    svcDlg.close();
+    showHome(editing ? '' : `${eul(saved.name || saved.service)} 추가했어요.`);
+  } catch (e2) { err.textContent = '저장하지 못했어요 — 서버가 켜져 있는지 확인해 주세요'; err.hidden = false; }
+});
+$('#svc-hide').addEventListener('click', async () => {
+  if (!editing) return;
+  try {
+    await (await recordsReady).putService({ url: editing.url, name: editing.named ? editing.name : '', hidden: true });
+    svcDlg.close();
+    showHome(`${eul(editing.name)} 홈에서 뺐어요. 검사 기록은 그대로 남아요.`);
+  } catch (e) { $('#svc-err').textContent = '빼지 못했어요'; $('#svc-err').hidden = false; }
+});
+
 const start = new URLSearchParams(location.search).get('url');
 let first = null;
 if (start) { try { first = normalize(start); } catch (e) { first = null; } }
 if (first) {
   enter(first);
 } else {
-  document.body.classList.add('is-landing');
-  $('#landing').hidden = false;
-  example.start();
-  $('#landing-url').focus();
+  /* 기록을 읽을 때까지 잠깐 빈 화면 — 내 컴퓨터 서버라 금방 온다 */
+  document.body.classList.add('is-landing', 'is-booting');
+  recordsReady.then((r) => {
+    document.body.classList.remove('is-booting');
+    if (isFirstRun(r.data)) showSetup(1); else showHome();
+  });
 }

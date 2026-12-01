@@ -17,7 +17,7 @@ export const KINDS = ['surface', 'text', 'gradient', 'clip-text', 'line', 'shado
 export const KIND_NAMES = { surface: '밝은 면', text: '연한 글자', gradient: '그라데이션', 'clip-text': '그림 글자', line: '테두리', shadow: '그림자', image: '그림', 'image-unknown': '그림(밝기 모름)', svg: 'SVG', other: '기타' };
 
 export function emptyRecords() {
-  return { version: RECORDS_VERSION, inspections: [], verdicts: [] };
+  return { version: RECORDS_VERSION, inspections: [], verdicts: [], services: [] };
 }
 
 const str = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -124,12 +124,38 @@ export function upsertVerdict(records, raw) {
   return v;
 }
 
+/* 내 서비스 — 시작 화면(홈)에 카드로 띄울 서비스. 서비스(호스트)마다 하나.
+   처음 쓰는 사람이 설정에서 등록하거나, 홈에서 더하고 고친다. 검사 기록에만 있는 서비스도 홈에 뜨는데,
+   홈에서 빼면 hidden 으로 남겨서 기록이 있어도 다시 뜨지 않게 한다. 팀으로는 올리지 않는다(주소가 그대로라서) */
+export const MAX_SERVICES = 60;
+export function cleanService(x) {
+  if (!x || typeof x !== 'object') return null;
+  const url = cleanUrl(x.url);
+  if (!url || isDemoUrl(url)) return null;
+  return { service: serviceOf(url), url, name: cleanName(x.name), addedAt: iso(x.addedAt), hidden: x.hidden === true };
+}
+export function upsertService(records, raw) {
+  const s = cleanService(raw);
+  if (!s) return null;
+  if (!Array.isArray(records.services)) records.services = [];
+  const i = records.services.findIndex((x) => x.service === s.service);
+  if (i >= 0) {
+    const old = records.services[i];
+    records.services[i] = { ...s, addedAt: old.addedAt, name: s.hidden && !s.name ? old.name : s.name };
+    return records.services[i];
+  }
+  if (records.services.filter((x) => !x.hidden).length >= MAX_SERVICES && !s.hidden) return null;
+  records.services.push(s);
+  return s;
+}
+
 /* 파일에서 읽은 값을 믿지 않고 한 번 더 정리한다(손으로 고친 파일 · 예전 형식) */
 export function normalizeRecords(raw) {
   const out = emptyRecords();
   if (!raw || typeof raw !== 'object') return out;
   for (const x of Array.isArray(raw.inspections) ? raw.inspections : []) upsertInspection(out, x);
   for (const x of Array.isArray(raw.verdicts) ? raw.verdicts : []) upsertVerdict(out, x);
+  for (const x of Array.isArray(raw.services) ? raw.services : []) upsertService(out, x);
   return out;
 }
 
