@@ -19,6 +19,10 @@ const URL_HERE = `http://localhost:${PORT}`;
    다른 컴퓨터에서도 열리게 띄우면, 남이 이 서버를 거쳐 내부망을 들여다보지 못하게 막는다 */
 process.env.GDG_ALLOW_LOCAL ??= LOOPBACK ? '1' : '0';
 const { default: proxy } = await import('../apps/viewer/api/proxy.js');
+const { createRecordsStore, handleRecords } = await import('./records-store.mjs');
+/* 검사 기록 — 내 컴퓨터에서만 열린 서버일 때만 파일에 쌓는다. 다른 컴퓨터에도 열면 남의 검사가 내 기록에 섞이니 끈다
+   (그때 뷰어는 기록을 각자 브라우저에 둔다) */
+const records = LOOPBACK ? createRecordsStore() : null;
 
 function openBrowser(url) {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]]
@@ -39,6 +43,10 @@ const MOUNTS = [
 const server = http.createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (path === '/api/proxy') return proxy(req, res).catch((e) => { res.statusCode = 500; res.end(String(e)); });
+  if (path.startsWith('/api/records')) {
+    if (!records) { res.statusCode = 404; return res.end('not found'); }
+    return handleRecords(req, res, records, PORT).catch((e) => { res.statusCode = 500; res.end(String(e)); });
+  }
   for (const [prefix, dir] of MOUNTS) {
     if (!(path === prefix || path.startsWith(prefix))) continue;
     let rel = prefix.endsWith('/') ? path.slice(prefix.length) : '';
@@ -72,5 +80,6 @@ server.on('error', async (e) => {
 server.listen(PORT, HOST, () => {
   console.log(`Galaxy Dark Guard → ${URL_HERE}`);
   console.log(LOOPBACK ? '이 컴퓨터에서만 열려요. 이 창을 닫거나 Ctrl+C 를 누르면 꺼져요.' : `같은 네트워크의 다른 컴퓨터에서도 열려요(${HOST}). 내부 주소는 열지 않아요.`);
+  if (records) console.log(`검사 기록 → ${records.file}`);
   if (OPEN) openBrowser(URL_HERE);
 });

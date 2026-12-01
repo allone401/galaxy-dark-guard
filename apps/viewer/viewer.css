@@ -982,3 +982,36 @@ body.is-landing { display: block; overflow: auto; }
 @media (prefers-reduced-motion: reduce) {
   .ex__view.is-anim .ex__frame--after, .ex__view.is-anim .ex__handle { transition: none; }
 }
+
+/* 상단 오른쪽 — 기록 · 정확도, 테마 */
+.appbar__actions { display: flex; gap: var(--space-8); justify-self: end; }
+.landing__links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-16); }
+
+/* 실기기와 대조 — 찾은 요소가 실기기에서도 눌렸나(눌림 · 괜찮음), 못 찾은 곳(놓침) */
+.judge { display: grid; gap: var(--space-8); margin-top: var(--space-16); padding-top: var(--space-16); border-top: 1px solid var(--line-neutral-subtle); }
+.judge__head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-8); }
+.judge__head b { font-size: var(--font-label1-size); }
+.judge__count { font-size: var(--font-caption1-size); color: var(--fg-neutral-muted); font-variant-numeric: tabular-nums; }
+.judge__state { margin: 0; font-size: var(--font-caption1-size); color: var(--fg-neutral-muted); }
+.judge__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-6); }
+.judge__row { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-8) var(--space-8) var(--space-8) var(--space-12); border-radius: var(--radius-12); background: var(--bg-neutral-weak-alpha); }
+.judge__row.is-miss { background: var(--bg-negative-weak); }
+.judge__label { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+span.judge__label { cursor: default; }
+.judge__kind { font-size: var(--font-caption1-size); color: var(--fg-neutral-muted); }
+.is-miss .judge__kind { color: var(--fg-negative-default); font-weight: var(--font-weight-semibold); }
+.judge__name { overflow: hidden; font-size: var(--font-label2-size); text-overflow: ellipsis; white-space: nowrap; }
+.judge__btns { display: flex; flex: none; gap: var(--space-4); }
+.judge__btn { height: 30px; padding: 0 10px; border: 0; border-radius: var(--radius-full); background: transparent; box-shadow: inset 0 0 0 1px var(--line-neutral-default); color: var(--fg-neutral-subtle); font: var(--font-weight-semibold) var(--font-caption1-size)/1 var(--font-family-primary); cursor: pointer; }
+.judge__btn:hover { background: var(--bg-neutral-weak-alpha); }
+.judge__btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--line-brand-default); }
+.judge__btn.is-hit { background: var(--bg-negative-solid); box-shadow: none; color: var(--static-white); }      /* 실기기에서도 눌림 — 도구가 맞았다 */
+.judge__btn.is-false { background: var(--fg-positive-default); box-shadow: none; color: var(--static-white); }  /* 실기기에선 괜찮음 — 도구가 틀렸다 */
+.judge__rm { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: transparent; color: var(--fg-neutral-subtle); cursor: pointer; }
+.judge__rm:hover { background: var(--bg-neutral-weak-alpha); }
+.judge__rm .icon { width: 16px; height: 16px; }
+.judge__empty { padding: var(--space-8) 0; font-size: var(--font-label2-size); color: var(--fg-neutral-muted); }
+.judge__foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); margin-top: var(--space-4); }
+.judge__link { font-size: var(--font-label2-size); font-weight: var(--font-weight-semibold); }
+#judge-pick.is-on { box-shadow: inset 0 0 0 1px var(--fg-cautionary-default); color: var(--fg-cautionary-default); }
+.judge__hint { margin: 0; font-size: var(--font-caption1-size); color: var(--fg-cautionary-default); }

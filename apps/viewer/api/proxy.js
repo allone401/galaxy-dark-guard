@@ -101,11 +101,23 @@ export function inject(html, { base, mode, viewer, sim }) {
   return '<!doctype html><head>' + tags + '</head>' + html;
 }
 
+/* 못 가져온 이유 — 검사 기록에 남으니 흔한 원인은 알아듣게 바꾼다 */
+export function failReason(e) {
+  if (e.name === 'TimeoutError') return '응답이 10초 안에 오지 않았어요.';
+  const code = e.code || (e.cause && e.cause.code) || '';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '주소(도메인)를 찾지 못했어요.';
+  if (code === 'ECONNREFUSED') return '서버가 연결을 받지 않았어요. 켜져 있는지 확인해 주세요.';
+  if (code === 'ECONNRESET' || code === 'UND_ERR_SOCKET') return '서버가 연결을 끊었어요.';
+  if (/CERT|SSL|TLS/.test(code)) return '보안 인증서 문제로 열지 못했어요.';
+  return e.message || '가져오지 못했어요.';
+}
 function fail(res, code, msg) {
   res.statusCode = code;
   res.setHeader('content-type', 'text/html; charset=utf-8');
   res.setHeader('cache-control', 'no-store');
-  res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0B0D12;color:#C9CED8;font:15px/1.6 system-ui,sans-serif;text-align:center;padding:24px"><div><b style="color:#fff">이 칸을 열지 못했어요</b><br>${esc(msg)}</div>`);
+  /* 뷰어에 실패 이유를 알린다 — 검사 기록의 '실패 이유'가 된다. 이 페이지는 뷰어와 같은 출처라 그 출처로만 보낸다 */
+  const note = JSON.stringify({ type: 'gdg:error', code, message: String(msg) }).replace(/</g, '\\u003c');
+  res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;height:100vh;background:#0B0D12;color:#C9CED8;font:15px/1.6 system-ui,sans-serif;text-align:center;padding:24px"><div><b style="color:#fff">이 칸을 열지 못했어요</b><br>${esc(msg)}</div><script>try{parent.postMessage(${note},location.origin)}catch(e){}</script>`);
 }
 
 /* 그림 밝기 읽기용 — 시뮬레이터가 다른 출처 그림의 픽셀을 읽도록 CORS 를 붙여 돌려준다. 그림(image/*)만, 5MB 까지 */
@@ -175,7 +187,7 @@ export default async function handler(req, res) {
       break;
     }
   } catch (e) {
-    return fail(res, 502, e.name === 'TimeoutError' ? '응답이 10초 안에 오지 않았어요.' : (e.message || '가져오지 못했어요.'));
+    return fail(res, 502, failReason(e));
   }
 
   const type = resp.headers.get('content-type') || '';

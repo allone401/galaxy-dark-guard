@@ -1,5 +1,7 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
+import { openRecords, newId } from './records.js';
+import { cleanVerdict, KIND_NAMES } from './records-core.js';
 
 const DEVICES = [
   { key: 'orig', mode: 'orig', title: '시안', sub: '', w: 390, h: 844, pad: 0 },
@@ -204,14 +206,16 @@ function navigate(f, src) {
 }
 
 let loadSeq = 0;
-function load(url, via) {
+/* source — open(주소 넣기) · reload(다시 불러오기) · record(녹화 시작) · replay(재생) · continue(라이브러리가 없어 프록시로 다시 여는 같은 검사) */
+function load(url, via, source = 'open') {
   const seq = ++loadSeq;
+  startInspection(url, via, source);
   state.url = url;
   state.via = via || null;
   const host = new URL(url).host;
   for (const f of Object.values(state.frames)) {
     const mode = f.mode;
-    f.ready = false; f.hello = null; f.risks = []; f.protected = 0; f.kept = []; f.screen = null;
+    f.ready = false; f.hello = null; f.risks = []; f.protected = 0; f.kept = []; f.screen = null; f.gotRisks = false; f.error = null;
     f.iframe.name = `gdg:${mode}`;
     const c = chromeFor(f.dev, host);
     f.el.querySelector('.chrome--top').innerHTML = c.top;
@@ -238,7 +242,7 @@ function load(url, via) {
       if (seq !== loadSeq) return;
       const any = Object.values(state.frames).some((f) => f.ready);
       if (any) { state.via = 'lib'; setStatus(); }
-      else load(url, 'proxy');
+      else load(url, 'proxy', 'continue');
     }, READY_WAIT);
   } else {
     setTimeout(() => { if (seq === loadSeq) setStatus(); }, READY_WAIT);
@@ -277,6 +281,14 @@ window.addEventListener('message', (e) => {
       post(f, { type: 'gdg:hello' });
       if (isGalaxy(f)) { post(f, { type: 'gdg:risk', show: state.risk }); renderRisks(); }
       setStatus();
+      checkInspection();
+      break;
+    case 'gdg:error':   // 프록시가 칸을 열지 못했다 — 검사 실패 이유
+      f.error = String(d.message || '칸을 열지 못했어요').slice(0, 200);
+      checkInspection();
+      break;
+    case 'gdg:picked':
+      if (isGalaxy(f)) picked(d.item);
       break;
     case 'gdg:hello':
       f.hello = d;
@@ -307,8 +319,11 @@ window.addEventListener('message', (e) => {
       if (d.screen && typeof d.screen === 'object') f.screen = d.screen;
       if (typeof d.fix === 'boolean') f.hasFix = d.fix;
       if (d.stack && typeof d.stack === 'object') f.stack = d.stack;
+      f.gotRisks = true;
       renderRisks();
       renderBasket();
+      checkInspection();
+      refreshInspection();
       break;
   }
 });
@@ -417,7 +432,154 @@ function renderRisks() {
   keptEmpty.textContent = state.view === 'before' ? '대응 전에는 없어요' : fix && fix.ready ? '바뀐 요소가 없어요' : '여는 중…';
 
   postKept(diff);
+  renderJudge();
 }
+
+/* ── 검사 기록 — 주소를 열 때마다 하나. 3칸이 다 열리고 갤럭시 두 칸의 시뮬레이터가 결과를 내면 성공 ──
+   기록은 내 컴퓨터 서버로 켰으면 ~/.galaxy-dark-guard 파일에, 아니면 이 브라우저에 둔다(records.js) */
+let records = null;
+let insp = null;
+let inspTimer = 0, inspSettle = 0;
+const INSPECT_LIMIT = 20000;   // 라이브러리 확인(3.5초) + 프록시 응답(최대 10초) + 시뮬레이터 여유
+const FRAME_NAMES = { orig: '시안', ios: 'iPhone', gfix: 'Galaxy(대응 후)', graw: 'Galaxy(대응 전)' };
+openRecords().then((r) => { records = r; saveInspection(); renderJudge(); });
+
+function startInspection(url, via, source) {
+  clearTimeout(inspTimer); clearTimeout(inspSettle); inspSettle = 0;
+  if (picking) setPicking(false);
+  /* 라이브러리가 없어 프록시로 다시 여는 건 같은 검사다 */
+  if (source !== 'continue' || !insp || insp.outcome !== 'pending') {
+    insp = { id: newId(), at: new Date().toISOString(), url, source: source === 'continue' ? 'open' : source, outcome: 'pending', reason: '' };
+  }
+  const seq = loadSeq;
+  inspTimer = setTimeout(() => { if (seq === loadSeq) finishInspection('fail', timeoutReason()); }, via ? 15000 : INSPECT_LIMIT);
+}
+function timeoutReason() {
+  const fr = state.frames;
+  const closed = Object.keys(FRAME_NAMES).filter((k) => fr[k] && !fr[k].ready);
+  if (closed.length) return `${closed.map((k) => FRAME_NAMES[k]).join(' · ')} 칸이 시간 안에 열리지 않았어요`;
+  return '시뮬레이터가 검사 결과를 보내지 않았어요';
+}
+function checkInspection() {
+  if (!insp || insp.outcome !== 'pending') return;
+  const fr = state.frames;
+  const err = Object.values(fr).find((f) => f.error);
+  if (err) { finishInspection('fail', err.error); return; }
+  const open = Object.keys(FRAME_NAMES).every((k) => fr[k] && fr[k].ready);
+  /* 늦게 뜨는 그림까지 한 번 더 세고 마감한다 */
+  if (open && fr.gfix.gotRisks && fr.graw.gotRisks && !inspSettle) inspSettle = setTimeout(() => finishInspection('ok'), 1500);
+}
+function finishInspection(outcome, reason = '') {
+  if (!insp || insp.outcome !== 'pending') return;
+  clearTimeout(inspTimer); clearTimeout(inspSettle); inspSettle = 0;
+  const fix = state.frames.gfix, raw = state.frames.graw;
+  const count = (f) => (f && f.gotRisks ? (f.risks || []).filter((r) => r.visible !== false).length : null);
+  Object.assign(insp, {
+    outcome, reason, doneAt: Date.now(),
+    via: state.via || 'lib',
+    before: count(raw),
+    after: count(fix),
+    kept: fix && fix.gotRisks ? keptDiff().length : null,
+    hasFix: fix && typeof fix.hasFix === 'boolean' ? fix.hasFix : null,
+    screen: (fix && fix.screen && fix.screen.heading) || ''
+  });
+  saveInspection();
+}
+function saveInspection() {
+  if (records && insp && insp.outcome !== 'pending') records.putInspection({ ...insp });
+}
+/* 마감 뒤 10초 안에 칸이 다시 재서 숫자가 바뀌면(늦게 뜬 그림 · 늦게 온 화면 크기) 기록도 고친다 */
+function refreshInspection() {
+  if (!insp || insp.outcome !== 'ok' || Date.now() - (insp.doneAt || 0) > 10000) return;
+  const fix = state.frames.gfix, raw = state.frames.graw;
+  const count = (f) => (f && f.gotRisks ? (f.risks || []).filter((r) => r.visible !== false).length : null);
+  const before = count(raw), after = count(fix);
+  const screen = (fix && fix.screen && fix.screen.heading) || insp.screen;
+  if (before === insp.before && after === insp.after && screen === insp.screen) return;
+  Object.assign(insp, { before, after, screen, kept: fix && fix.gotRisks ? keptDiff().length : insp.kept });
+  saveInspection();
+}
+
+/* ── 실기기와 대조 — 도구가 찾은 요소가 실기기에서도 눌렸나(맞음 · 틀림), 못 찾은 곳은 놓침으로 ──
+   실기기와 같은 상태의 갤럭시 칸과 비교한다: 사이트에 대응 코드가 있으면 대응 후, 없으면 대응 전 */
+let picking = false;
+function judgeContext() {
+  const fix = state.frames.gfix, raw = state.frames.graw;
+  const f = fix && fix.hasFix ? fix : raw;
+  if (!state.url || !f || !f.gotRisks) return null;
+  const sc = f.screen || (fix && fix.screen) || {};
+  return { f, after: f === fix, service: new URL(state.url).host, screen: sc.heading || '', screenKey: screenKey(sc) };
+}
+function verdictFor(ctx, it, kind) {
+  return cleanVerdict({
+    service: ctx.service, screen: ctx.screen, screenKey: ctx.screenKey, state: ctx.after ? 'after' : 'before',
+    kind: kind || it.kind, sel: it.sel, path: it.path, label: it.label, inspectionId: insp ? insp.id : '', verdict: null
+  });
+}
+const savedVerdict = (v) => (records && v ? records.data.verdicts.find((x) => x.key === v.key) : null);
+async function setVerdict(v, verdict) {
+  if (!records || !v) return;
+  await records.putVerdict({ ...v, verdict, at: new Date().toISOString() });
+  renderJudge();
+}
+function renderJudge() {
+  const list = $('#judge-list');
+  if (!list) return;
+  const ctx = judgeContext();
+  $('#judge-pick').disabled = !ctx || !records;
+  if (!ctx) {
+    list.innerHTML = '';
+    $('#judge-count').textContent = '';
+    $('#judge-state').textContent = state.url ? '여는 중…' : '';
+    return;
+  }
+  $('#judge-state').textContent = ctx.after ? '대응 코드가 있는 사이트라 대응 후 칸과 비교해요' : '대응 코드가 없는 사이트라 대응 전 칸과 비교해요';
+  const items = (ctx.f.risks || []).filter((r) => r.visible !== false);
+  const rows = items.map((it) => ({ it, v: verdictFor(ctx, it) }));
+  const st = ctx.after ? 'after' : 'before';
+  const misses = records ? records.data.verdicts.filter((x) => x.verdict === 'miss' && x.service === ctx.service && x.screenKey === ctx.screenKey && x.state === st) : [];
+  const judged = rows.filter((r) => { const s = savedVerdict(r.v); return s && s.verdict !== 'miss'; }).length;
+  $('#judge-count').textContent = items.length || misses.length ? `${judged}/${items.length}${misses.length ? ` · 놓침 ${misses.length}` : ''}` : '';
+  list.innerHTML = rows.map(({ it, v }, i) => {
+    const s = savedVerdict(v);
+    const cur = s ? s.verdict : null;
+    return `<li class="judge__row"><button type="button" class="judge__label" data-focus="${i}"><span class="judge__kind">${KIND_NAMES[it.kind] || it.kind}</span><span class="judge__name">${esc(it.label)}</span></button>` +
+      `<span class="judge__btns"><button type="button" class="judge__btn${cur === 'hit' ? ' is-hit' : ''}" data-i="${i}" data-v="hit" aria-pressed="${cur === 'hit'}">눌림</button>` +
+      `<button type="button" class="judge__btn${cur === 'false' ? ' is-false' : ''}" data-i="${i}" data-v="false" aria-pressed="${cur === 'false'}">괜찮음</button></span></li>`;
+  }).join('') + misses.map((m, j) => `<li class="judge__row is-miss"><span class="judge__label"><span class="judge__kind">놓침 · ${KIND_NAMES[m.kind] || '기타'}</span><span class="judge__name">${esc(m.label)}</span></span>` +
+    `<button type="button" class="judge__rm" data-m="${j}" aria-label="놓친 곳 지우기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></li>`).join('');
+  if (!items.length && !misses.length) list.innerHTML = '<li class="judge__empty">도구가 찾은 요소가 없어요</li>';
+  list.querySelectorAll('[data-v]').forEach((b) => b.addEventListener('click', () => {
+    const r = rows[+b.dataset.i];
+    const s = savedVerdict(r.v);
+    setVerdict(r.v, s && s.verdict === b.dataset.v ? null : b.dataset.v);   // 다시 누르면 선택 해제
+  }));
+  list.querySelectorAll('[data-focus]').forEach((b) => b.addEventListener('click', () => {
+    const it = rows[+b.dataset.focus].it;
+    for (const f of Object.values(state.frames)) post(f, { type: 'gdg:focus', path: it.path });
+  }));
+  list.querySelectorAll('[data-m]').forEach((b) => b.addEventListener('click', () => setVerdict(misses[+b.dataset.m], null)));
+}
+/* 놓친 곳 고르기 — 갤럭시 두 칸이 고르기 모드가 되고, 누른 요소를 알려 준다 */
+function setPicking(on) {
+  picking = on;
+  for (const k of ['gfix', 'graw']) if (state.frames[k]) post(state.frames[k], { type: 'gdg:pick', on });
+  const b = $('#judge-pick');
+  b.classList.toggle('is-on', on);
+  b.querySelector('span').textContent = on ? '고르기 취소' : '놓친 곳 추가';
+  $('#judge-pick-hint').hidden = !on;
+}
+function picked(item) {
+  if (!picking) return;
+  setPicking(false);
+  const ctx = judgeContext();
+  if (!item || !ctx) return;
+  const flagged = (ctx.f.risks || []).find((r) => r.path === item.path && r.sel === item.sel);
+  if (flagged) { setVerdict(verdictFor(ctx, flagged), 'hit'); dockToast('도구가 찾은 요소라 눌림으로 표시했어요'); return; }
+  setVerdict(verdictFor(ctx, item, item.kind), 'miss');
+}
+$('#judge-pick').addEventListener('click', () => setPicking(!picking));
+window.addEventListener('keydown', (e) => { if (picking && e.key === 'Escape') setPicking(false); });
 
 /* ── 수정 목록(바구니) — 화면을 넘기며 "대응 후에도 남은" 위험을 화면별로 담는다 ──
    이 브라우저에만 사이트별로 기억한다(편의 기능 · 못 쓰면 이번 화면에서만) */
@@ -541,6 +703,7 @@ $('#scan-all').addEventListener('click', () => {
     const nScreens = screens.filter((x) => !x.common).length;
     const common = screens.find((x) => x.common);
     const nItems = screens.reduce((a, x) => a + x.items.length, 0);
+    if (insp) { insp.scan = { screens: nScreens, items: nItems }; if (insp.outcome !== 'pending') saveInspection(); }
     dockToast(nItems ? `화면 ${nScreens}개${common ? ` · 공통 ${common.items.length}개` : ''}를 담았어요` : '고칠 게 없어요');
   };
   scanWait = { id, done: finish, timer: setTimeout(() => finish(null), 45000) };
@@ -748,7 +911,7 @@ async function startRec() {
   rec = { armed: false, last: 0, steps: [] };
   renderFlowStatus();
   renderFlows();
-  load(state.url, state.via);   // 첫 화면부터 — 재생도 첫 화면에서 시작한다
+  load(state.url, state.via, 'record');   // 첫 화면부터 — 재생도 첫 화면에서 시작한다
   await waitReady();
   if (!rec) return;
   rec.armed = true;
@@ -794,7 +957,7 @@ async function playFlow(flow) {
   renderFlowStatus();
   renderFlows();
   renderBasket();
-  load(state.url, state.via);
+  load(state.url, state.via, 'replay');
   await waitReady();
   captureIfNew();
   const steps = flow.steps || [];
@@ -939,7 +1102,7 @@ $('#url-clear').addEventListener('click', () => {
   syncClear();
   urlInput.focus();
 });
-$('#reload').addEventListener('click', () => state.url && load(state.url, state.via));
+$('#reload').addEventListener('click', () => state.url && load(state.url, state.via, 'reload'));
 function pressed(btn, on) {
   btn.classList.toggle('is-active', on);
   btn.setAttribute('aria-pressed', String(on));

@@ -620,6 +620,18 @@
           doc.addEventListener(t, function (e) { if (e.target.nodeType === 1) schedule(e.target, true); }, true);
         });
         window.addEventListener('load', function () { schedule(doc.body, true); });
+        /* 칸이 아직 크기를 받기 전에 재면(빠르게 뜨는 페이지를 다시 불러올 때) 모든 상자가 0×0 이라 눌리는 요소를 못 센다.
+           화면 크기가 바뀌면 다시 재고, 시작 1초 뒤에도 한 번 더 잰다 */
+        if (window.ResizeObserver) {
+          var lastSize = '';
+          new ResizeObserver(function () {
+            var size = window.innerWidth + 'x' + window.innerHeight;
+            if (size !== lastSize) { lastSize = size; schedule(doc.body, true); }
+          }).observe(html);
+        }
+        setTimeout(function () { schedule(doc.body, true); }, 1000);
+        /* 뒤에 있던 탭 · 숨은 창은 그리기를 미뤄 크기가 늦게 온다 — 다시 보이면 한 번 더 잰다 */
+        doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'visible') schedule(doc.body, true); });
       },
       showRisk: function (on) { html.classList.toggle('gdg-show-risk', !!on); },
       /* 뷰어가 고른 "바뀐 곳"만 초록 테두리로 */
@@ -644,6 +656,19 @@
         return items;
       },
       onRisks: function (fn) { listeners.push(fn); },
+      /* 시뮬레이터가 덮어쓰기 전의 칠 — 실기기 대조에서 '놓친 곳'의 종류를 짐작할 때 쓴다 */
+      originalStyle: function (el) {
+        var rec = recs.get(el), saved = {}, p;
+        if (rec) for (p in rec) {
+          saved[p] = [el.style.getPropertyValue(p), el.style.getPropertyPriority(p)];
+          if (rec[p] === null) el.style.removeProperty(p); else el.style.setProperty(p, rec[p][0], rec[p][1]);
+        }
+        var cs = getComputedStyle(el);
+        var out = { bg: cs.backgroundColor, bgi: cs.backgroundImage, fg: cs.color, clip: cs.webkitBackgroundClip || cs.backgroundClip,
+          bw: cs.borderTopWidth, bs: cs.borderTopStyle, bc: cs.borderTopColor, shadow: cs.boxShadow };
+        if (rec) for (p in saved) { if (saved[p][0]) el.style.setProperty(p, saved[p][0], saved[p][1]); else el.style.removeProperty(p); }
+        return out;
+      },
       protectedCount: function () {
         protectedEls.forEach(function (el) { if (!el.isConnected) protectedEls.delete(el); });
         return protectedEls.size;
@@ -989,6 +1014,9 @@
         case 'gdg:kept':
           if (engine) engine.showKept(d.show, Array.isArray(d.paths) ? d.paths.slice(0, 200) : []);
           return;
+        case 'gdg:pick':
+          setPick(d.on);
+          return;
         case 'gdg:focus':
           t = find(d.at || d.path);
           if (!t) return;
@@ -1012,6 +1040,71 @@
       try { receive(d); } catch (err) { /* 따라가지 못한 조작은 건너뛴다 */ }
     });
 
+    /* ── 고르기 — 실기기 대조에서 '놓친 곳'을 누르면 그 요소를 알려 준다 ──
+       고르는 동안에는 누른 것이 앱에 닿지 않고(클릭 · 포인터를 막는다) 다른 칸으로도 따라가지 않는다.
+       아래 보내기보다 먼저 걸어 두어야 같은 캡처 단계에서 먼저 받아 막을 수 있다 */
+    var picking = false, pickHover = null, pickStyle = null;
+    function setPick(on) {
+      picking = !!on;
+      if (!pickStyle) {
+        pickStyle = document.createElement('style');
+        pickStyle.textContent = 'html.gdg-picking, html.gdg-picking * { cursor: crosshair !important; }\n' +
+          '[data-gdg-pick] { outline: 2px dashed #ff9f0a !important; outline-offset: 2px !important; }';
+        (document.head || document.documentElement).appendChild(pickStyle);
+      }
+      document.documentElement.classList.toggle('gdg-picking', picking);
+      if (!picking && pickHover) { pickHover.removeAttribute('data-gdg-pick'); pickHover = null; }
+    }
+    function pickTarget(el) {
+      while (el && el.nodeType === 1 && isGdgNode(el)) el = el.parentElement;
+      if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement || el.localName === 'gdg-touch') return null;
+      return el;
+    }
+    function bright(str) { var c = parseColor(str); return !!c && c.a > 0.1 && lightness(c) > 0.75; }
+    /* 실기기에서 눌린 요소의 종류 짐작 — 시뮬레이터가 덮기 전 원래 칠로 본다 */
+    function guessKind(el) {
+      if (el.localName === 'img' || el.localName === 'picture') return 'image';
+      if (el.localName === 'svg' || (el.closest && el.closest('svg'))) return 'svg';
+      var st = engine && engine.originalStyle ? engine.originalStyle(el) : (function (cs) { return { bg: cs.backgroundColor, bgi: cs.backgroundImage, fg: cs.color, clip: cs.webkitBackgroundClip || cs.backgroundClip, bw: cs.borderTopWidth, bs: cs.borderTopStyle, bc: cs.borderTopColor, shadow: cs.boxShadow }; })(getComputedStyle(el));
+      if (/gradient\(/.test(st.bgi || '')) return st.clip === 'text' ? 'clip-text' : 'gradient';
+      if (/url\(/.test(st.bgi || '')) return 'image';
+      var hasBg = (function (c) { return !!c && c.a > 0.1; })(parseColor(st.bg));
+      if (bright(st.bg)) return 'surface';
+      if (!hasBg && parseFloat(st.bw) > 0 && st.bs !== 'none' && bright(st.bc)) return 'line';
+      if (textOf(el)) return 'text';
+      if (st.shadow && st.shadow !== 'none') return 'shadow';
+      return 'other';
+    }
+    function pickInfo(el) {
+      var t = textOf(el);
+      return { sel: selectorOf(el), path: pathOf(el), label: selectorOf(el) + (t ? ' “' + (t.length > 22 ? t.slice(0, 22) + '…' : t) + '”' : ''), kind: guessKind(el) };
+    }
+    window.addEventListener('pointermove', function (e) {
+      if (!picking) return;
+      var t = pickTarget(e.target);
+      if (t === pickHover) return;
+      if (pickHover) pickHover.removeAttribute('data-gdg-pick');
+      pickHover = t;
+      if (t) t.setAttribute('data-gdg-pick', '');
+    }, true);
+    ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend'].forEach(function (type) {
+      window.addEventListener(type, function (e) {
+        if (!picking) return;
+        e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      }, { capture: true, passive: false });
+    });
+    window.addEventListener('click', function (e) {
+      if (!picking) return;
+      e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+      var t = pickTarget(e.target);
+      var info = t ? pickInfo(t) : null;
+      setPick(false);
+      if (info) send('gdg:picked', { item: info });
+    }, true);
+    window.addEventListener('keydown', function (e) {
+      if (picking && e.key === 'Escape') { setPick(false); send('gdg:picked', { item: null }); }
+    }, true);
+
     /* ── 보내기 ── window 캡처 단계에서 받아 앱이 전파를 막아도 놓치지 않는다 */
     var on = function (type, fn) { window.addEventListener(type, fn, { capture: true, passive: true }); };
 
@@ -1030,14 +1123,14 @@
     }, true);
 
     on('click', function (e) {
-      if (!e.isTrusted) return;
+      if (!e.isTrusted || picking) return;
       var a = address(e.target);
       if (a) send('gdg:click', { at: a });
     });
 
     var down = null, pendingMove = null;
     on('pointerdown', function (e) {
-      if (!e.isTrusted || !e.isPrimary) return;
+      if (!e.isTrusted || !e.isPrimary || picking) return;
       var a = address(e.target);
       if (!a) return;
       var r = e.target.getBoundingClientRect();

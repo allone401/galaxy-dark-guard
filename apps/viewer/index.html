@@ -33,6 +33,7 @@
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" fill="none" stroke="currentColor" stroke-width="1.75"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.5v11M7.5 11 12 15.5 16.5 11M4.5 15v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5ZM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" fill="currentColor"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16M7.5 16.5v-5M12 16.5V7M16.5 16.5V10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
     <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4.5 8V6A1.5 1.5 0 0 1 6 4.5h2M16 4.5h2A1.5 1.5 0 0 1 19.5 6v2M19.5 16v2a1.5 1.5 0 0 1-1.5 1.5h-2M8 19.5H6A1.5 1.5 0 0 1 4.5 18v-2M4.5 12h15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="12" cy="17" r="1.1" fill="currentColor"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
@@ -68,7 +69,10 @@
         </div>
         <button type="submit" class="btn btn--solid btn--accent btn--lg">비교하기</button>
       </form>
-      <button type="button" class="link-btn" id="landing-demo">데모로 먼저 보기</button>
+      <div class="landing__links">
+        <button type="button" class="link-btn" id="landing-demo">데모로 먼저 보기</button>
+        <a class="link-btn" href="dashboard.html">검사 기록 · 정확도</a>
+      </div>
     </div>
   </section>
 
@@ -88,9 +92,14 @@
       </div>
       <button type="submit" class="btn btn--solid btn--accent btn--md">비교하기</button>
     </form>
-    <button class="btn btn--outline btn--assistive btn--md btn--icon theme-btn" id="theme" type="button" aria-label="다크 모드로 보기">
-      <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>
-    </button>
+    <div class="appbar__actions">
+      <a class="btn btn--outline btn--assistive btn--md btn--icon theme-btn" href="dashboard.html" aria-label="검사 기록 · 정확도" title="검사 기록 · 정확도">
+        <svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg>
+      </a>
+      <button class="btn btn--outline btn--assistive btn--md btn--icon theme-btn" id="theme" type="button" aria-label="다크 모드로 보기">
+        <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>
+      </button>
+    </div>
   </header>
 
   <div class="toolbar" role="toolbar" aria-label="비교 설정">
@@ -172,10 +181,11 @@
           <summary><span class="acc__title">실기기 확인</span><svg class="acc__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
           <div class="acc__body">
             <ol class="steps">
-              <li><a href="https://developer.samsung.com/remote-test-lab" target="_blank" rel="noopener">삼성 리모트 테스트 랩<svg aria-hidden="true"><use href="#i-external"/></svg></a>에서 갤럭시를 빌려요</li>
-              <li>삼성 인터넷 설정 → <b>어둡게 보기</b> 켜기</li>
-              <li><a href="probe.html" target="_blank" rel="noopener">검사 페이지<svg aria-hidden="true"><use href="#i-external"/></svg></a>에서 검사값이 255보다 낮은지 확인</li>
-              <li>스크린샷을 올려 갤럭시 칸에 겹쳐 보기</li>
+              <li><span><a href="https://developer.samsung.com/remote-test-lab" target="_blank" rel="noopener">삼성 리모트 테스트 랩<svg aria-hidden="true"><use href="#i-external"/></svg></a>에서 갤럭시를 빌려요</span></li>
+              <li><span>삼성 인터넷 설정 → <b>어둡게 보기</b> 켜기</span></li>
+              <li><span><a href="probe.html" target="_blank" rel="noopener">검사 페이지<svg aria-hidden="true"><use href="#i-external"/></svg></a>에서 검사값이 255보다 낮은지 확인</span></li>
+              <li><span>스크린샷을 올려 갤럭시 칸에 겹쳐 보기</span></li>
+              <li><span>찾은 요소가 실기기에서도 눌렸는지 아래에서 골라요</span></li>
             </ol>
             <label class="upload">
               <input type="file" id="shot" accept="image/*">
@@ -185,6 +195,16 @@
               <label for="overlay-op">겹치기</label>
               <input type="range" id="overlay-op" min="0" max="100" value="50">
               <button class="btn btn--text btn--assistive btn--sm" id="overlay-clear" type="button">지우기</button>
+            </div>
+            <div class="judge" id="judge">
+              <div class="judge__head"><b>실기기와 대조</b><span class="judge__count" id="judge-count"></span></div>
+              <p class="judge__state" id="judge-state"></p>
+              <ul class="judge__list" id="judge-list"></ul>
+              <div class="judge__foot">
+                <button type="button" class="btn btn--outline btn--secondary btn--sm" id="judge-pick" disabled><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>놓친 곳 추가</span></button>
+                <a class="judge__link" href="dashboard.html">정확도 보기</a>
+              </div>
+              <p class="judge__hint" id="judge-pick-hint" hidden>갤럭시 칸에서 실기기에서 눌린 요소를 누르세요 · Esc 취소</p>
             </div>
           </div>
         </details>
