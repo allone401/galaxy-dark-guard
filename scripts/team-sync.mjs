@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { exportRecords, parseExport, cleanMember, cleanName } from '../apps/viewer/records-core.js';
+import { exportRecords, parseExport, cleanMember, cleanName, sanitizeForTeam } from '../apps/viewer/records-core.js';
 
 export const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 export const RECORDS_DIR = 'records';
@@ -100,7 +100,8 @@ export function createTeamSync({ dir, records, run = ghRunner(), debounceMs = 60
     if (!force && hash === lastHash) return status;
     status.pushing = true;
     try {
-      const body = JSON.stringify(exportRecords(data, owner(), new Date(now())));
+      /* 팀에는 걸러낸 기록만 — 서비스 주소 · 화면 제목 · 요소 글자 · 클래스는 빼고 서비스는 별명으로 */
+      const body = JSON.stringify(exportRecords(sanitizeForTeam(data), owner(), new Date(now())));
       for (let attempt = 0; attempt < 2; attempt++) {
         const cur = await run(['api', pathOf(status.login), '--jq', '.sha']);
         const sha = cur.code === 0 ? cur.stdout.trim() : null;

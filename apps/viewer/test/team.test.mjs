@@ -95,3 +95,50 @@ test('팀 저장소 — 넣고 다시 읽고 빼기', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+import { sanitizeForTeam, anonHost, serviceLabel, isAnonService, verdictKey } from '../records-core.js';
+
+test('팀 공유용 걸러내기 — 주소 · 화면 제목 · 요소 글자 · 클래스는 빠지고, 판정과 숫자는 남는다', () => {
+  const raw = {
+    inspections: [
+      { id: 'a', at: '2026-12-01T01:00:00Z', url: 'https://secret-shop.example.com/admin/orders?token=x', outcome: 'ok', before: 5, after: 1, hasFix: true, screen: '주문 관리' },
+      { id: 'b', at: '2026-12-01T02:00:00Z', url: 'http://192.168.0.12:5173/new-feature', outcome: 'fail', reason: 'connect ECONNREFUSED 192.168.0.12:5173' },
+      { id: 'c', at: '2026-12-01T02:00:00Z', url: 'https://secret-shop.example.com/', outcome: 'fail', reason: '응답이 10초 안에 오지 않았어요.' }
+    ],
+    verdicts: [
+      { service: 'secret-shop.example.com', screen: '주문 관리', screenKey: 'https://secret-shop.example.com/admin|주문 관리', state: 'after', kind: 'surface', sel: 'button.btn-refund#refund', path: 'body/1/3', label: 'button.btn-refund “환불하기”', verdict: 'hit', at: '2026-12-01T01:00:00Z' },
+      { service: 'secret-shop.example.com', screen: '주문 관리', screenKey: 'https://secret-shop.example.com/admin|주문 관리', state: 'after', kind: 'text', sel: 'p.notice', path: 'body/1/4', label: 'p.notice “신규 요금제”', verdict: 'miss', at: '2026-12-01T01:00:00Z' }
+    ]
+  };
+  const safe = sanitizeForTeam(raw);
+  const text = JSON.stringify(safe);
+  for (const secret of ['secret-shop', 'example.com', 'admin', 'orders', 'token', '192.168', 'new-feature', '주문 관리', '환불', 'btn-refund', 'refund', 'notice', '신규 요금제']) {
+    assert.ok(!text.includes(secret), `걸러지지 않음: ${secret}`);
+  }
+  assert.equal(safe.inspections.length, 3);
+  assert.equal(safe.inspections[0].before, 5);
+  assert.equal(safe.inspections[0].hasFix, true);
+  assert.equal(safe.inspections[1].reason, '기타 오류');                    // 주소가 섞인 오류 글
+  assert.equal(safe.inspections[2].reason, '응답이 10초 안에 오지 않았어요.');  // 일반 오류 글은 그대로
+  assert.deepEqual(safe.verdicts.map((v) => [v.kind, v.verdict, v.label, v.state]), [['surface', 'hit', 'button', 'after'], ['text', 'miss', 'p', 'after']]);
+  assert.notEqual(verdictKey(safe.verdicts[0]), verdictKey(safe.verdicts[1]));   // 요소마다 판정은 따로
+});
+
+test('별명은 같은 서비스면 늘 같고, 개발 중 주소는 따로 표시한다', () => {
+  assert.equal(anonHost('shop.example.com'), anonHost('SHOP.example.com'));
+  assert.notEqual(anonHost('shop.example.com'), anonHost('event.example.com'));
+  assert.match(serviceLabel(anonHost('shop.example.com')), /^서비스 [0-9a-f]{6}$/);
+  assert.match(serviceLabel(anonHost('localhost:3000')), /개발 중$/);
+  assert.match(serviceLabel(anonHost('10.0.0.5')), /개발 중$/);
+  assert.equal(isAnonService(anonHost('a.example')), true);
+  assert.equal(anonHost(anonHost('a.example')), anonHost('a.example'));   // 두 번 걸러도 같다
+  assert.equal(serviceLabel('plain.example'), 'plain.example');
+});
+
+test('걸러낸 기록끼리 합쳐도 같은 서비스는 한 줄 — 내 기록과 팀원 기록', () => {
+  const mine = sanitizeForTeam({ inspections: [{ id: '1', url: 'https://shop.example.com/', outcome: 'ok' }], verdicts: [] });
+  const theirs = sanitizeForTeam({ inspections: [{ id: '2', url: 'https://shop.example.com/cart', outcome: 'ok' }], verdicts: [] });
+  const sum = summarize(mergeMembers([{ name: '나', ...mine }, { name: '팀원', ...theirs }]), { now: NOW });
+  assert.equal(sum.byService.length, 1);
+  assert.equal(sum.byService[0].inspections, 2);
+});

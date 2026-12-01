@@ -197,3 +197,63 @@ export function normalizeTeam(raw) {
   for (const m of raw && Array.isArray(raw.members) ? raw.members : []) upsertMember(t, m);
   return t;
 }
+
+/* ═══════════ 팀 공유용 걸러내기 — 정확도 확인 · 도구 개선에 필요한 것만 남긴다 ═══════════
+   남기는 것: 판정 · 종류 · 요소 태그 · 눌리는 요소 수 · 성공 · 실패 · 날짜 · 대응 코드 유무
+   빼는 것:   서비스 주소 · 경로 · 화면 제목 · 요소 글자 · 클래스 · id · 주소가 섞인 오류 글
+   서비스는 별명(anon)으로 — 같은 서비스는 팀원 모두에게 같은 별명이라 팀 합산에서 하나로 묶인다 */
+const ANON_SALT = 'galaxy-dark-guard/v1';
+export const ANON_HOST = /^([0-9a-f]{6})\.(web|dev)\.anon\.invalid$/;
+
+/* 짧은 별명용 해시(FNV-1a) — 암호용이 아니라 이름을 바로 드러내지 않으려는 것 */
+function hash6(s) {
+  let h = 0x811c9dc5;
+  const str = ANON_SALT + '|' + s;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0').slice(0, 6);
+}
+const LOCALISH = /^(localhost|.*\.localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|.*\.(local|internal|lan|test)$)/i;
+export function anonHost(host) {
+  const h = String(host || '').toLowerCase();
+  if (ANON_HOST.test(h)) return h;
+  return `${hash6(h)}.${LOCALISH.test(h) ? 'dev' : 'web'}.anon.invalid`;
+}
+/* 화면에 보일 이름 — 별명이면 "서비스 a1b2c3 · 개발 중" */
+export function serviceLabel(host) {
+  const m = ANON_HOST.exec(String(host || ''));
+  return m ? `서비스 ${m[1]}${m[2] === 'dev' ? ' · 개발 중' : ''}` : String(host || '');
+}
+export const isAnonService = (host) => ANON_HOST.test(String(host || ''));
+
+/* 오류 글에 주소 · 도메인 · IP 가 섞여 있으면 통째로 바꾼다 */
+function cleanReason(r) {
+  const s = String(r || '');
+  return /https?:\/\/|[a-z0-9-]+\.[a-z]{2,}(?:[:/]|\b)|\b\d{1,3}(?:\.\d{1,3}){3}\b|localhost|\[[0-9a-f:]+\]/i.test(s) ? '기타 오류' : s.slice(0, 120);
+}
+const tagOf = (sel) => (String(sel || '').match(/^[a-z][a-z0-9-]*/i) || ['요소'])[0].toLowerCase();
+
+export function sanitizeForTeam(data) {
+  const src = normalizeRecords(data);
+  const out = emptyRecords();
+  for (const x of src.inspections) {
+    upsertInspection(out, {
+      ...x,
+      url: `https://${anonHost(x.service)}/`,
+      screen: '',
+      reason: cleanReason(x.reason)
+    });
+  }
+  for (const v of src.verdicts) {
+    const tag = tagOf(v.sel);
+    upsertVerdict(out, {
+      ...v,
+      service: anonHost(v.service),
+      screen: '',
+      screenKey: v.screenKey ? hash6('screen|' + v.screenKey) : '',
+      sel: `${tag}·${hash6('el|' + v.sel + '|' + v.path)}`,   // 요소마다 다른 열쇠는 지키되, 이름은 태그만
+      path: '',
+      label: tag
+    });
+  }
+  return out;
+}

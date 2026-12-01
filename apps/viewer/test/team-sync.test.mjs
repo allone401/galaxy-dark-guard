@@ -91,6 +91,9 @@ test('올리기 — records/<아이디>.json 에 이름과 함께, 바뀐 게 �
     const up = JSON.parse(gh.files.get('records/kim.json').content);
     assert.equal(up.owner, '김디자 (@kim)');
     assert.equal(up.inspections.length, 1);
+    assert.ok(!gh.files.get('records/kim.json').content.includes('a.example'));     // 주소는 걸러져 올라간다
+    assert.ok(!gh.files.get('records/kim.json').content.includes('button.cta'));
+    assert.equal(up.verdicts[0].label, 'button');
     const puts = () => gh.calls.filter((c) => c.includes('PUT')).length;
     const before = puts();
     await t.sync.push(false);

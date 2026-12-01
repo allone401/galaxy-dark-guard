@@ -1,7 +1,7 @@
 /* 검사 기록 · 정확도 대시보드 — 홈 · 검사 기록 · 팀 모아 보기 · 설정 */
 import { openRecords, openTeam, openSync } from './records.js';
 import { summarize, pct, RELIABLE_VERDICTS, mergeMembers, memberSummaries, whoByService } from './accuracy.js';
-import { KIND_NAMES, exportRecords, parseExport, cleanName } from './records-core.js';
+import { KIND_NAMES, exportRecords, parseExport, cleanName, sanitizeForTeam, serviceLabel, isAnonService } from './records-core.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -78,7 +78,9 @@ function serviceTableHTML(byService, who) {
     byService.map((s) => {
       const last = s.last && s.last.outcome === 'ok' ? `${s.last.before ?? '–'} → ${s.last.after ?? '–'}` : '–';
       const names = who ? [...(who.get(s.service) || [])] : null;
-      return `<tr><td><a href="${esc(s.last ? viewerLink(s.last.url) : './')}">${esc(s.service)}</a></td>` +
+      /* 팀 공유용 별명 서비스는 주소가 없어 열 수 없다 — 이름만 */
+      const svc = isAnonService(s.service) ? `<span>${esc(serviceLabel(s.service))}</span>` : `<a href="${esc(s.last ? viewerLink(s.last.url) : './')}">${esc(s.service)}</a>`;
+      return `<tr><td>${svc}</td>` +
         (names ? `<td>${names.length ? esc(names.join(', ')) : '<span class="muted">–</span>'}</td>` : '') +
         `<td>${s.inspections}${s.fail ? ` <span class="bad">(실패 ${s.fail})</span>` : ''}</td>` +
         `<td>${s.lastAt ? ago(s.lastAt) : '–'}</td><td>${last}</td>` +
@@ -87,7 +89,7 @@ function serviceTableHTML(byService, who) {
 }
 function missesHTML(misses) {
   return misses.map((m) => `<li><span class="tag tag--miss">${KIND_NAMES[m.kind] || m.kind}</span><code>${esc(m.label || m.sel)}</code>` +
-    `<span class="muted">${m.who ? esc(m.who) + ' · ' : ''}${esc(m.service)}${m.screen ? ' · ' + esc(m.screen) : ''} · ${ago(m.at)}</span></li>`).join('');
+    `<span class="muted">${m.who ? esc(m.who) + ' · ' : ''}${esc(serviceLabel(m.service))}${m.screen ? ' · ' + esc(m.screen) : ''} · ${ago(m.at)}</span></li>`).join('');
 }
 
 /* ── 홈 ── */
@@ -155,7 +157,8 @@ function otherMembers() {
 function teamMembers() {
   const list = otherMembers();
   const mine = store && (store.data.inspections.length || store.data.verdicts.length);
-  if ($('#team-me').checked && mine) list.unshift({ id: '__me', me: true, name: ownerName() || '내 기록', exportedAt: null, inspections: store.data.inspections, verdicts: store.data.verdicts });
+  /* 팀원 기록은 걸러서(서비스 별명) 오므로, 내 기록도 같은 방식으로 걸러야 같은 서비스가 한 줄로 묶인다 */
+  if ($('#team-me').checked && mine) { const safe = sanitizeForTeam(store.data); list.unshift({ id: '__me', me: true, name: ownerName() || '내 기록', exportedAt: null, inspections: safe.inspections, verdicts: safe.verdicts }); }
   return list;
 }
 function renderTeam() {
@@ -369,7 +372,7 @@ $('#export').addEventListener('click', () => {
     owner.focus();
     return;
   }
-  const body = JSON.stringify(exportRecords(store.data, name), null, 1);
+  const body = JSON.stringify(exportRecords(sanitizeForTeam(store.data), name), null, 1);   // 팀 공유용 — 걸러서
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
   const d = new Date();

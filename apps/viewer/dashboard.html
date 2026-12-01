@@ -153,6 +153,7 @@
       <div class="block" id="sync-block">
         <h3 class="block__title">팀 기록 저장소 (GitHub)</h3>
         <p class="hint">팀이 함께 쓰는 비공개 저장소를 적으면, 내 기록이 자동으로 올라가고 관리자 대시보드에 모여요. 늘 켜 둘 서버는 필요 없어요.</p>
+        <p class="hint"><b>걸러서 올려요.</b> 판정 · 종류 · 요소 태그(button 등) · 눌리는 요소 수 · 성공 · 실패 · 날짜만 올라가요. 서비스 주소 · 화면 제목 · 요소 글자 · 클래스 이름은 빼고, 서비스는 ‘서비스 a1b2c3’ 같은 별명으로 바뀌어요.</p>
         <form class="sync-row" id="team-repo-form">
           <input class="search" id="team-repo" type="text" placeholder="예: my-org/gdg-records" spellcheck="false" autocomplete="off" aria-label="팀 기록 저장소">
           <button class="btn btn--outline btn--secondary btn--md" type="submit">저장</button>
@@ -173,6 +174,7 @@
           <button type="button" class="btn btn--outline btn--secondary btn--md" id="export"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>.json 내보내기</button>
           <button type="button" class="btn btn--outline btn--assistive btn--md" id="clear"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>기록 지우기</button>
         </div>
+        <p class="hint">.json 내보내기도 팀 공유용이라 같은 방식으로 걸러서 내보내요.</p>
         <p class="note" id="export-msg"></p>
       </div>
     </section>
