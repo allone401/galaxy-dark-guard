@@ -19,10 +19,15 @@ const URL_HERE = `http://localhost:${PORT}`;
    다른 컴퓨터에서도 열리게 띄우면, 남이 이 서버를 거쳐 내부망을 들여다보지 못하게 막는다 */
 process.env.GDG_ALLOW_LOCAL ??= LOOPBACK ? '1' : '0';
 const { default: proxy } = await import('../apps/viewer/api/proxy.js');
-const { createRecordsStore, handleRecords } = await import('./records-store.mjs');
+const { createRecordsStore, createTeamStore, handleRecords } = await import('./records-store.mjs');
 /* 검사 기록 — 내 컴퓨터에서만 열린 서버일 때만 파일에 쌓는다. 다른 컴퓨터에도 열면 남의 검사가 내 기록에 섞이니 끈다
    (그때 뷰어는 기록을 각자 브라우저에 둔다) */
 const records = LOOPBACK ? createRecordsStore() : null;
+const team = LOOPBACK ? createTeamStore() : null;
+/* 팀 기록 자동 모으기(GitHub) — 켜 두었으면 시작하고 조금 뒤 한 번 올린다 */
+const { createTeamSync } = await import('./team-sync.mjs');
+const sync = records ? createTeamSync({ dir: records.dir, records }) : null;
+if (sync) sync.loadConfig().then((c) => { if (c.share && c.repo) sync.schedule(5000); }).catch(() => {});
 
 function openBrowser(url) {
   const [cmd, args] = process.platform === 'darwin' ? ['open', [url]]
@@ -45,7 +50,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/proxy') return proxy(req, res).catch((e) => { res.statusCode = 500; res.end(String(e)); });
   if (path.startsWith('/api/records')) {
     if (!records) { res.statusCode = 404; return res.end('not found'); }
-    return handleRecords(req, res, records, PORT).catch((e) => { res.statusCode = 500; res.end(String(e)); });
+    return handleRecords(req, res, records, PORT, team, sync).catch((e) => { res.statusCode = 500; res.end(String(e)); });
   }
   for (const [prefix, dir] of MOUNTS) {
     if (!(path === prefix || path.startsWith(prefix))) continue;

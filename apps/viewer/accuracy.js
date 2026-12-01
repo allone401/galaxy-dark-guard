@@ -99,3 +99,47 @@ export function summarize(data, { now = Date.now(), weeks = 8 } = {}) {
 export function pct(v) {
   return v === null || v === undefined ? '–' : Math.round(v * 100) + '%';
 }
+
+/* ═══════════ 팀 모아 보기 ═══════════ */
+const STALE_DAYS = 14;   // 이보다 오래 전에 내보낸 파일은 '새로 받아 오세요'
+
+/* 팀원 기록을 하나로 — 누구 기록인지(who)를 붙여 둔다 */
+export function mergeMembers(members) {
+  const inspections = [], verdicts = [];
+  for (const m of members) {
+    for (const x of m.inspections || []) inspections.push({ ...x, who: m.name });
+    for (const v of m.verdicts || []) verdicts.push({ ...v, who: m.name });
+  }
+  return { inspections, verdicts };
+}
+
+/* 팀원별 한 줄 — 검사 · 실패 · 판정 · 놓친 비율 · 맞힌 비율 · 마지막 검사 · 내보낸 날 */
+export function memberSummaries(members, { now = Date.now() } = {}) {
+  return members.map((m) => {
+    const s = summarize(m, { now });
+    const lastAt = s.byService.reduce((a, x) => (x.lastAt && x.lastAt > a ? x.lastAt : a), '') || null;
+    const exported = m.exportedAt ? Date.parse(m.exportedAt) : NaN;
+    return {
+      id: m.id, name: m.name, me: !!m.me, source: m.source || null,
+      exportedAt: m.exportedAt || null,
+      stale: Number.isFinite(exported) && now - exported > STALE_DAYS * DAY,
+      inspections: s.totals.inspections, fail: s.totals.fail, failRate: s.totals.failRate,
+      judged: s.accuracy.judged, hit: s.accuracy.hit, false: s.accuracy.false, miss: s.accuracy.miss,
+      missRate: s.accuracy.missRate, precision: s.accuracy.precision,
+      services: s.byService.length, lastAt
+    };
+  }).sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
+}
+
+/* 서비스마다 검사한 팀원 */
+export function whoByService(members) {
+  const map = new Map();
+  for (const m of members) {
+    for (const x of m.inspections || []) {
+      if (!x.service) continue;
+      if (!map.has(x.service)) map.set(x.service, new Set());
+      map.get(x.service).add(m.name);
+    }
+  }
+  return map;
+}

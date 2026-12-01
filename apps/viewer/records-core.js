@@ -125,3 +125,75 @@ export function normalizeRecords(raw) {
   for (const x of Array.isArray(raw.verdicts) ? raw.verdicts : []) upsertVerdict(out, x);
   return out;
 }
+
+/* ═══════════ 팀 모아 보기 — 팀원이 내보낸 .json 을 관리자 컴퓨터에서 합쳐 본다 ═══════════ */
+export const EXPORT_KIND = 'galaxy-dark-guard/records';
+export const MAX_MEMBERS = 100;
+
+export function cleanName(s) {
+  return String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+const isoOrNull = (v) => {
+  const t = typeof v === 'string' ? Date.parse(v) : NaN;
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+};
+
+/* 내보낼 파일 — 누구 기록인지(owner)를 같이 싣는다 */
+export function exportRecords(data, owner, now = new Date()) {
+  return { kind: EXPORT_KIND, version: RECORDS_VERSION, owner: cleanName(owner), exportedAt: now.toISOString(), inspections: data.inspections, verdicts: data.verdicts };
+}
+
+/* 받은 파일 읽기 — 형식이 아니면 알아듣게 거절하고, 안의 값은 다시 정리한다.
+   이름이 없는 예전 파일은 파일 이름으로 부른다 */
+export function parseExport(text, fileName = '') {
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { throw new Error('JSON 파일이 아니에요'); }
+  if (!raw || typeof raw !== 'object' || (!Array.isArray(raw.inspections) && !Array.isArray(raw.verdicts))) {
+    throw new Error('Galaxy Dark Guard 검사 기록 파일이 아니에요');
+  }
+  const data = normalizeRecords(raw);
+  const file = cleanName(fileName);
+  const name = cleanName(raw.owner) || cleanName(file.replace(/\.json$/i, '')) || '이름 없음';
+  return { name, file, exportedAt: isoOrNull(raw.exportedAt), inspections: data.inspections, verdicts: data.verdicts };
+}
+
+export function emptyTeam() {
+  return { version: RECORDS_VERSION, members: [] };
+}
+export function cleanMember(m) {
+  if (!m || typeof m !== 'object') return null;
+  const name = cleanName(m.name);
+  if (!name) return null;
+  const data = normalizeRecords(m);
+  return {
+    id: name.toLowerCase(),
+    name,
+    file: cleanName(m.file),
+    exportedAt: isoOrNull(m.exportedAt),
+    importedAt: isoOrNull(m.importedAt) || new Date().toISOString(),
+    inspections: data.inspections,
+    verdicts: data.verdicts
+  };
+}
+/* 같은 이름이면 새 파일로 바꾼다(팀원이 다시 내보낸 최신 기록) */
+export function upsertMember(team, m) {
+  const c = cleanMember(m);
+  if (!c) return null;
+  const i = team.members.findIndex((x) => x.id === c.id);
+  if (i >= 0) team.members[i] = c;
+  else {
+    if (team.members.length >= MAX_MEMBERS) return null;
+    team.members.push(c);
+  }
+  return c;
+}
+export function removeMember(team, id) {
+  const before = team.members.length;
+  team.members = team.members.filter((x) => x.id !== id);
+  return team.members.length !== before;
+}
+export function normalizeTeam(raw) {
+  const t = emptyTeam();
+  for (const m of raw && Array.isArray(raw.members) ? raw.members : []) upsertMember(t, m);
+  return t;
+}

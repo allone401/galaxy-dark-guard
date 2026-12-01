@@ -3,7 +3,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict } from '../apps/viewer/records-core.js';
+import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, emptyTeam, normalizeTeam, upsertMember, removeMember } from '../apps/viewer/records-core.js';
 
 export function recordsDir() {
   return process.env.GDG_HOME || join(homedir(), '.galaxy-dark-guard');
@@ -38,6 +38,35 @@ export function createRecordsStore(dir = recordsDir()) {
     async putInspection(x) { await load(); const r = upsertInspection(data, x); if (r) await save(); return r; },
     async putVerdict(x) { await load(); const r = upsertVerdict(data, x); if (r) await save(); return r; },
     async clear() { data = emptyRecords(); await save(); return data; }
+  };
+}
+
+/* 팀 모아 보기 — 팀원이 내보낸 기록을 관리자 컴퓨터의 team.json 에 모아 둔다 */
+export function createTeamStore(dir = recordsDir()) {
+  const file = join(dir, 'team.json');
+  let data = null;
+  let queue = Promise.resolve();
+  async function load() {
+    if (data) return data;
+    try { data = normalizeTeam(JSON.parse(await readFile(file, 'utf8'))); }
+    catch (e) { data = emptyTeam(); }
+    return data;
+  }
+  function save() {
+    queue = queue.then(async () => {
+      await mkdir(dir, { recursive: true });
+      const tmp = file + '.tmp';
+      await writeFile(tmp, JSON.stringify(data));
+      await rename(tmp, file);
+    }).catch(() => { /* 다음 쓰기에서 다시 */ });
+    return queue;
+  }
+  return {
+    dir,
+    file,
+    async read() { return load(); },
+    async put(m) { await load(); const r = upsertMember(data, m); if (r) await save(); return r; },
+    async remove(id) { await load(); const ok = removeMember(data, String(id || '')); if (ok) await save(); return ok; }
   };
 }
 
@@ -77,8 +106,8 @@ function json(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
-/* /api/records 길 — 처리했으면 true */
-export async function handleRecords(req, res, store, port) {
+/* /api/records 길 — 처리했으면 true. team 이 있으면 팀 모아 보기 길도 연다 */
+export async function handleRecords(req, res, store, port, team, sync) {
   const path = new URL(req.url, 'http://x').pathname;
   if (!path.startsWith('/api/records')) return false;
   const bad = checkRecordsRequest(req, port);
@@ -89,15 +118,51 @@ export async function handleRecords(req, res, store, port) {
     json(res, 200, { where: store.file, ...data });
     return true;
   }
+  if (req.method === 'GET' && path === '/api/records/team') {
+    if (!team) { json(res, 404, { error: '없는 길이에요' }); return true; }
+    json(res, 200, { where: team.file, ...(await team.read()) });
+    return true;
+  }
+  /* GitHub 로 팀 기록 모으기 — 설정 · 상태 · 불러오기 */
+  const syncView = () => ({ config: sync.config, status: { ...sync.status } });
+  if (req.method === 'GET' && (path === '/api/records/sync' || path === '/api/records/team-remote')) {
+    if (!sync) { json(res, 404, { error: '없는 길이에요' }); return true; }
+    if (path === '/api/records/sync') { await sync.check(false); json(res, 200, syncView()); }
+    else json(res, 200, await sync.pull(new URL(req.url, 'http://x').searchParams.get('force') === '1'));
+    return true;
+  }
   if (req.method !== 'POST') { json(res, 405, { error: '지원하지 않는 요청이에요' }); return true; }
 
+  /* 팀원 한 명의 기록은 클 수 있어서(검사 수천 건) 팀 길만 넉넉히 받는다 */
   let body;
-  try { body = JSON.parse(await readBody(req)); } catch (e) { json(res, 400, { error: '내용을 읽지 못했어요' }); return true; }
+  try { body = JSON.parse(await readBody(req, path === '/api/records/team' ? 32 * 1024 * 1024 : 64 * 1024)); }
+  catch (e) { json(res, 400, { error: '내용을 읽지 못했어요(32MB 넘는 파일이거나 형식 오류)' }); return true; }
+  if (path === '/api/records/team' || path === '/api/records/team/remove') {
+    if (!team) { json(res, 404, { error: '없는 길이에요' }); return true; }
+    if (path === '/api/records/team') {
+      const r = await team.put(body);
+      json(res, r ? 200 : 400, r ? { ok: true, member: { id: r.id, name: r.name } } : { error: '팀원 기록 형식이 아니거나 100명을 넘었어요' });
+    } else {
+      json(res, 200, { ok: await team.remove(body && body.id) });
+    }
+    return true;
+  }
+  if (path === '/api/records/sync/config' || path === '/api/records/sync/push') {
+    if (!sync) { json(res, 404, { error: '없는 길이에요' }); return true; }
+    try {
+      if (path === '/api/records/sync/config') { await sync.saveConfig(body || {}); await sync.check(true); }
+      else await sync.push(true);
+      json(res, 200, syncView());
+    } catch (e) { json(res, 400, { error: e.message, ...syncView() }); }
+    return true;
+  }
   if (path === '/api/records/inspection') {
     const r = await store.putInspection(body);
+    if (r && sync) sync.schedule();   // 자동 올리기를 켰으면 1분 모아서 한 번
     json(res, r ? 200 : 400, r ? { ok: true, inspection: r } : { error: '검사 기록 형식이 아니에요' });
   } else if (path === '/api/records/verdict') {
     const r = await store.putVerdict(body);
+    if (r && sync) sync.schedule();
     json(res, r ? 200 : 400, r ? { ok: true, verdict: r } : { error: '판정 형식이 아니에요' });
   } else if (path === '/api/records/clear') {
     if (!body || body.confirm !== true) { json(res, 400, { error: '지우려면 확인이 필요해요' }); return true; }

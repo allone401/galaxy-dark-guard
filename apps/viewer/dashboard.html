@@ -20,6 +20,8 @@
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.5v10M7.5 10.5 12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4.5M7.5 9 12 4.5 16.5 9M5 19.5h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l.8 12h8.4L17 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
@@ -32,6 +34,7 @@
     <nav class="tabs" aria-label="화면">
       <a class="tab" href="#home" data-tab="home">홈<span class="tab__badge" id="todo-badge" hidden></span></a>
       <a class="tab" href="#records" data-tab="records">검사 기록</a>
+      <a class="tab" href="#team" data-tab="team">팀 모아 보기</a>
       <a class="tab" href="#settings" data-tab="settings">설정</a>
     </nav>
   </header>
@@ -54,7 +57,7 @@
       </div>
 
       <div class="block">
-        <div class="block__head"><h3 class="block__title">최근 8주</h3><div class="legend"><i class="is-hit"></i>맞음<i class="is-false"></i>틀림<i class="is-miss"></i>놓침<i class="is-fail"></i>검사 실패</div></div>
+        <div class="block__head"><h3 class="block__title">최근 8주</h3><div class="legend"><i class="is-hit"></i>맞음<i class="is-false"></i>틀림<i class="is-miss"></i>놓침<i class="is-ok"></i>검사 성공<i class="is-fail"></i>검사 실패</div></div>
         <div class="chart" id="chart"></div>
       </div>
 
@@ -93,8 +96,71 @@
       <p class="empty" id="records-empty" hidden>기록이 없어요</p>
     </section>
 
+    <!-- 팀 모아 보기 — 팀원이 내보낸 .json 을 합쳐 팀 전체 정확도를 본다(관리자용) -->
+    <section class="view" id="view-team" hidden>
+      <h2 class="lead">팀 기록 모아 보기</h2>
+      <p class="sub" id="team-sub"></p>
+      <div class="source" id="team-source" hidden>
+        <span id="team-source-text"></span>
+        <button type="button" class="btn btn--text btn--accent btn--sm" id="team-refresh">새로 불러오기</button>
+      </div>
+      <ul class="msgs" id="team-remote-errors"></ul>
+      <label class="drop" id="drop">
+        <input type="file" id="team-file" accept=".json,application/json" multiple>
+        <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>
+        <b id="drop-title">팀원 기록 .json 넣기</b>
+        <span>여기로 끌어 놓거나 눌러서 골라요 · 여러 개를 한 번에 넣어도 돼요</span>
+      </label>
+      <ul class="msgs" id="team-msgs"></ul>
+
+      <div class="block" id="team-members-block" hidden>
+        <div class="block__head"><h3 class="block__title">팀원</h3><label class="check"><input type="checkbox" id="team-me" checked>내 기록도 함께 보기</label></div>
+        <div class="table-wrap"><table class="table" id="team-members"></table></div>
+      </div>
+
+      <div id="team-body" hidden>
+        <div class="block">
+          <h3 class="block__title">팀 전체 — 검사가 얼마나 맞았나요</h3>
+          <div class="metrics" id="team-metrics"></div>
+          <p class="note" id="team-note"></p>
+        </div>
+        <div class="block">
+          <div class="block__head"><h3 class="block__title">최근 8주</h3><div class="legend"><i class="is-hit"></i>맞음<i class="is-false"></i>틀림<i class="is-miss"></i>놓침<i class="is-ok"></i>검사 성공<i class="is-fail"></i>검사 실패</div></div>
+          <div class="chart" id="team-chart"></div>
+        </div>
+        <div class="block">
+          <h3 class="block__title">종류별 — 팀이 자주 놓치는 것</h3>
+          <div class="table-wrap"><table class="table" id="team-kind"></table></div>
+        </div>
+        <div class="block">
+          <h3 class="block__title">서비스별</h3>
+          <div class="table-wrap"><table class="table" id="team-service"></table></div>
+        </div>
+        <div class="block" id="team-misses-block" hidden>
+          <h3 class="block__title">최근에 놓친 곳</h3>
+          <ul class="list" id="team-misses"></ul>
+        </div>
+      </div>
+    </section>
+
     <!-- 설정 -->
     <section class="view" id="view-settings" hidden>
+      <div class="block block--first">
+        <h3 class="block__title">내 이름</h3>
+        <input class="search" id="owner" type="text" maxlength="40" placeholder="예: 김디자" autocomplete="nickname" aria-label="내 이름">
+        <p class="hint">팀 모아 보기에서 이 이름으로 보여요.</p>
+      </div>
+      <div class="block" id="sync-block">
+        <h3 class="block__title">팀 기록 저장소 (GitHub)</h3>
+        <p class="hint">팀이 함께 쓰는 비공개 저장소를 적으면, 내 기록이 자동으로 올라가고 관리자 대시보드에 모여요. 늘 켜 둘 서버는 필요 없어요.</p>
+        <form class="sync-row" id="team-repo-form">
+          <input class="search" id="team-repo" type="text" placeholder="예: my-org/gdg-records" spellcheck="false" autocomplete="off" aria-label="팀 기록 저장소">
+          <button class="btn btn--outline btn--secondary btn--md" type="submit">저장</button>
+        </form>
+        <label class="check"><input type="checkbox" id="share">내 기록을 이 저장소에 자동으로 올리기</label>
+        <p class="sync-status" id="sync-status"></p>
+        <div class="actions"><button type="button" class="btn btn--outline btn--secondary btn--md" id="sync-now">지금 올리기</button></div>
+      </div>
       <div class="block">
         <h3 class="block__title">저장 위치</h3>
         <p class="setting" id="store-where"></p>
@@ -107,14 +173,15 @@
           <button type="button" class="btn btn--outline btn--secondary btn--md" id="export"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>.json 내보내기</button>
           <button type="button" class="btn btn--outline btn--assistive btn--md" id="clear"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>기록 지우기</button>
         </div>
+        <p class="note" id="export-msg"></p>
       </div>
     </section>
   </main>
 
   <dialog class="confirm" id="confirm">
     <form method="dialog">
-      <h3>기록을 모두 지울까요?</h3>
-      <p>검사 기록과 실기기 판정이 모두 지워져요. 되돌릴 수 없어요. 필요하면 먼저 .json 으로 내보내 두세요.</p>
+      <h3 id="confirm-title"></h3>
+      <p id="confirm-text"></p>
       <div class="confirm__btns">
         <button class="btn btn--outline btn--secondary btn--md" value="cancel">취소</button>
         <button class="btn btn--solid btn--primary btn--md" value="ok" id="confirm-ok">지우기</button>
