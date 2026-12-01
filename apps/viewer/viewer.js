@@ -170,11 +170,13 @@ function fit() {
 }
 
 /* ── 불러오기 ── */
+const LOCAL_HOST = /^(localhost(?=[:/]|$)|[^/:]+\.localhost(?=[:/]|$)|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i;
 function normalize(raw) {
   raw = raw.trim();
   if (!raw) return location.origin + '/demo/';
   if (raw.startsWith('/')) return location.origin + raw;
-  if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+  /* 개발 중인 화면(localhost · 사내 주소)은 보통 http 라 그쪽으로, 나머지는 https 로 붙인다 */
+  if (!/^https?:\/\//i.test(raw)) raw = (LOCAL_HOST.test(raw) ? 'http://' : 'https://') + raw;
   return new URL(raw).href;
 }
 function libSrc(url, mode) {
