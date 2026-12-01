@@ -1,0 +1,20 @@
+{
+  "name": "galaxy-dark-guard",
+  "private": true,
+  "version": "0.1.0",
+  "description": "삼성 인터넷 '어둡게 보기'(강제 다크)에서 밝은 면이 눌리지 않게 지켜 주는 툴킷 — 런타임, 시뮬레이터, 3칸 비교 뷰어, 자동 수정 봇",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "node scripts/build-viewer.mjs",
+    "test": "node --test packages/*/test/*.test.* apps/*/test/*.test.*"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

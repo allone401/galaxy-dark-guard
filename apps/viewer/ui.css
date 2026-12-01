@@ -1,0 +1,237 @@
+/* Galaxy Dark Guard — 뷰어 기본 UI (토큰 · 글자 · 버튼 · 칩 · 아이콘)
+   이 프로젝트를 위해 새로 쓴 작은 UI 묶음이에요. 화면 규칙은 viewer.css 에 있고,
+   여기는 그 규칙이 쓰는 의미 토큰과 기본 부품만 정해요.
+   라이트 · 다크는 <html data-theme="light|dark"> 를 따라요. */
+
+/* ── 글자 ─────────────────────────────────────────── */
+:root {
+  --font-family-primary: 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* 크기 · 줄 높이 · 자간 — 큰 글자일수록 자간을 조금 좁힌다 */
+  --font-display2-size: 40px;  --font-display2-lh: 1.25;  --font-display2-ls: -0.025em;
+  --font-title2-size: 28px;    --font-title2-lh: 1.3;     --font-title2-ls: -0.02em;
+  --font-title3-size: 24px;    --font-title3-lh: 1.3;     --font-title3-ls: -0.02em;
+  --font-heading2-size: 20px;  --font-heading2-lh: 1.4;   --font-heading2-ls: -0.01em;
+  --font-headline2-size: 17px;
+  --font-body1-size: 16px;     --font-body1-lh: 1.5;      --font-body1-ls: 0;
+  --font-body2-size: 15px;     --font-body2-lh: 1.5;      --font-body2-ls: 0;
+  --font-label1-size: 14px;    --font-label1-lh: 1.45;    --font-label1-ls: 0.01em;
+  --font-label2-size: 13px;    --font-label2-lh: 1.4;     --font-label2-ls: 0.01em;
+  --font-caption1-size: 12px;  --font-caption1-lh: 1.35;  --font-caption1-ls: 0.02em;
+
+  --font-label1-regular: var(--font-weight-regular);
+  --font-label1-medium: var(--font-weight-medium);
+  --font-label1-bold: var(--font-weight-semibold);
+  --font-label2-bold: var(--font-weight-semibold);
+  --font-caption1-medium: var(--font-weight-medium);
+}
+
+/* ── 간격 · 둥글기 ─────────────────────────────────── */
+:root {
+  --space-2: 2px;  --space-4: 4px;  --space-6: 6px;  --space-8: 8px;  --space-12: 12px;
+  --space-16: 16px; --space-20: 20px; --space-24: 24px; --space-32: 32px; --space-48: 48px;
+  --radius-4: 4px; --radius-6: 6px; --radius-8: 8px; --radius-12: 12px; --radius-16: 16px;
+  --radius-20: 20px; --radius-24: 24px; --radius-full: 9999px;
+}
+
+/* ── 색 (라이트) ───────────────────────────────────── */
+:root, :root[data-theme="light"] {
+  --static-white: #FFFFFF;
+  --brand-navy: #0E1B3D;
+  --color-blue-60: #2F7BFF;
+
+  --bg-layer-default: #FFFFFF;
+  --bg-layer-floating: #FFFFFF;
+  --bg-layer-basement: #F3F4F7;
+  --bg-layer-overlay: rgba(14, 16, 22, 0.48);
+  --bg-neutral-weak-alpha: rgba(96, 104, 120, 0.08);
+  --bg-neutral-subtle-alpha: rgba(96, 104, 120, 0.14);
+  --bg-neutral-contrast-alpha: rgba(18, 20, 26, 0.72);
+  --bg-neutral-muted: #ECEEF2;
+  --bg-neutral-inverted: #191B20;
+  --bg-brand-weak: rgba(47, 123, 255, 0.10);
+  --bg-brand-solid: #2F7BFF;
+  --bg-positive-weak: rgba(18, 150, 82, 0.10);
+  --bg-negative-weak: rgba(226, 54, 62, 0.10);
+  --bg-negative-solid: #E2363E;
+  --bg-cautionary-weak: rgba(214, 128, 0, 0.12);
+
+  --fg-neutral-default: #191B20;
+  --fg-neutral-subtle: #5A606B;
+  --fg-neutral-muted: #7B818C;
+  --fg-neutral-placeholder: #A4A9B2;
+  --fg-neutral-inverted: #FFFFFF;
+  --fg-brand-default: #1F6BF0;
+  --fg-positive-default: #129652;
+  --fg-negative-default: #E2363E;
+  --fg-cautionary-default: #B86E00;
+
+  --line-neutral-default: #D4D7DD;
+  --line-neutral-subtle: #E6E8EC;
+  --line-neutral-subtle-alpha: rgba(96, 104, 120, 0.16);
+  --line-neutral-inactive: #E6E8EC;
+  --line-brand-default: #2F7BFF;
+  --line-positive-default: #129652;
+
+  --shadow-s: 0 1px 2px rgba(16, 20, 30, 0.08);
+  --shadow-md: 0 4px 12px rgba(16, 20, 30, 0.10);
+  --shadow-lg: 0 8px 24px rgba(16, 20, 30, 0.14);
+  --shadow-xl: 0 16px 40px rgba(16, 20, 30, 0.18);
+}
+
+/* ── 색 (다크) ─────────────────────────────────────── */
+:root[data-theme="dark"] {
+  --color-blue-60: #3D86FF;
+
+  --bg-layer-default: #17181B;
+  --bg-layer-floating: #212226;
+  --bg-layer-basement: #0F1012;
+  --bg-layer-overlay: rgba(0, 0, 0, 0.6);
+  --bg-neutral-weak-alpha: rgba(255, 255, 255, 0.07);
+  --bg-neutral-subtle-alpha: rgba(255, 255, 255, 0.11);
+  --bg-neutral-contrast-alpha: rgba(10, 11, 13, 0.78);
+  --bg-neutral-muted: #2A2C31;
+  --bg-neutral-inverted: #F4F5F7;
+  --bg-brand-weak: rgba(77, 148, 255, 0.16);
+  --bg-brand-solid: #3D86FF;
+  --bg-positive-weak: rgba(58, 204, 122, 0.14);
+  --bg-negative-weak: rgba(255, 92, 98, 0.14);
+  --bg-negative-solid: #F0454D;
+  --bg-cautionary-weak: rgba(255, 170, 64, 0.14);
+
+  --fg-neutral-default: #F4F5F7;
+  --fg-neutral-subtle: #AAAFB8;
+  --fg-neutral-muted: #878C96;
+  --fg-neutral-placeholder: #666B75;
+  --fg-neutral-inverted: #17181B;
+  --fg-brand-default: #5E9CFF;
+  --fg-positive-default: #3ACC7A;
+  --fg-negative-default: #FF5C62;
+  --fg-cautionary-default: #FFAA40;
+
+  --line-neutral-default: #3C3F46;
+  --line-neutral-subtle: #2C2E33;
+  --line-neutral-subtle-alpha: rgba(255, 255, 255, 0.09);
+  --line-neutral-inactive: #2A2C30;
+  --line-brand-default: #4D94FF;
+  --line-positive-default: #3ACC7A;
+
+  --shadow-s: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-xl: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+
+/* ── 아이콘 — 24 격자 선 아이콘, 글자색을 따른다 ─────────── */
+.icon { width: 20px; height: 20px; flex: none; color: inherit; }
+
+/* ── 버튼 ─────────────────────────────────────────
+   형태: btn--solid · btn--outline · btn--text
+   색:   btn--accent(파랑) · btn--primary(반전) · btn--secondary(기본) · btn--assistive(보조)
+   크기: btn--sm(36) · btn--md(44) · btn--lg(52) · 아이콘만: btn--icon */
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--fg-neutral-default);
+  font-family: var(--font-family-primary);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  outline: none;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+/* 누를 때 · 올릴 때 글자색을 옅게 한 겹 덮는다 */
+.btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.btn:hover:not(:disabled)::after { opacity: 0.06; }
+.btn:focus-visible:not(:disabled)::after { opacity: 0.1; }
+.btn:active:not(:disabled)::after { opacity: 0.14; }
+.btn:focus-visible { box-shadow: 0 0 0 2px var(--line-brand-default); }
+.btn:disabled { cursor: not-allowed; }
+
+.btn--sm { height: 36px; padding: 0 16px; gap: 4px; font-size: var(--font-label2-size); line-height: var(--font-label2-lh); }
+.btn--md { height: 44px; padding: 0 22px; gap: 5px; font-size: var(--font-body2-size); line-height: var(--font-body2-lh); }
+.btn--lg { height: 52px; padding: 0 30px; gap: 6px; font-size: var(--font-body1-size); line-height: var(--font-body1-lh); }
+.btn--sm .icon { width: 16px; height: 16px; }
+.btn--md .icon { width: 18px; height: 18px; }
+.btn--lg .icon { width: 20px; height: 20px; }
+.btn--icon { padding: 0; aspect-ratio: 1; }
+.btn--icon.btn--sm { width: 36px; }
+.btn--icon.btn--md { width: 44px; }
+.btn--icon.btn--lg { width: 52px; }
+.btn--icon.btn--sm .icon { width: 18px; height: 18px; }
+.btn--icon.btn--md .icon { width: 20px; height: 20px; }
+.btn--icon.btn--lg .icon { width: 24px; height: 24px; }
+
+.btn--solid.btn--accent { background: var(--bg-brand-solid); color: var(--static-white); }
+.btn--solid.btn--primary { background: var(--bg-neutral-inverted); color: var(--fg-neutral-inverted); }
+.btn--solid.btn--secondary { background: var(--bg-neutral-muted); color: var(--fg-neutral-default); }
+.btn--solid.btn--assistive { background: var(--bg-neutral-weak-alpha); color: var(--fg-neutral-subtle); }
+.btn--solid:disabled { background: var(--bg-neutral-muted); color: var(--fg-neutral-placeholder); }
+
+.btn--outline { box-shadow: inset 0 0 0 1px var(--line-neutral-default); }
+.btn--outline.btn--accent { color: var(--fg-brand-default); box-shadow: inset 0 0 0 1px var(--line-brand-default); }
+.btn--outline.btn--assistive { color: var(--fg-neutral-subtle); box-shadow: inset 0 0 0 1px var(--line-neutral-subtle); }
+.btn--outline:focus-visible { box-shadow: inset 0 0 0 1px var(--line-neutral-default), 0 0 0 2px var(--line-brand-default); }
+.btn--outline:disabled { color: var(--fg-neutral-placeholder); box-shadow: inset 0 0 0 1px var(--line-neutral-inactive); }
+
+.btn--text.btn--accent { color: var(--fg-brand-default); }
+.btn--text.btn--assistive { color: var(--fg-neutral-subtle); }
+.btn--text:disabled { color: var(--fg-neutral-placeholder); }
+
+/* ── 칩 — 고르는 단추. 기본은 반전 면, 화면 규칙(viewer.css)이 상태별로 덮는다 ── */
+.chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  height: 32px;
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--bg-neutral-inverted);
+  color: var(--fg-neutral-inverted);
+  font-family: var(--font-family-primary);
+  font-size: var(--font-label1-size);
+  line-height: var(--font-label1-lh);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: hidden;
+  outline: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.chip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.chip:hover:not(:disabled)::after { opacity: 0.06; }
+.chip:active:not(:disabled)::after { opacity: 0.12; }
+.chip:focus-visible { box-shadow: 0 0 0 2px var(--line-brand-default); }
+.chip:disabled { cursor: not-allowed; opacity: 0.5; }

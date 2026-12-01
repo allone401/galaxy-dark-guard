@@ -1,0 +1,1103 @@
+/* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
+import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
+
+const DEVICES = [
+  { key: 'orig', mode: 'orig', title: '시안', sub: '', w: 390, h: 844, pad: 0 },
+  { key: 'ios', mode: 'ios', title: 'iPhone', sub: '', w: 390, h: 844, pad: 12 },
+  { key: 'galaxy', mode: 'sim', title: 'Galaxy · 어둡게 보기', sub: '', w: 412, h: 915, pad: 10 }
+];
+const KIND = {
+  surface: { t: '밝은 면이 눌려요', fix: '<code>data-gdg="face"</code> + <code>--face: 원래색</code> — 캔버스로 한 번 더 칠해요' },
+  text: { t: '연한 색 글자가 눌려요', fix: '토큰으로 쓰고 <code>html.is-samsung</code>에서 흰색 + 투명도로, 정확한 색이면 <code>data-gdg="tint"</code>' },
+  gradient: { t: '그라데이션이 눌려요', fix: '단색 면이면 <code>data-gdg="face"</code>, 아니면 단색 + 투명도 마스크로 바꿔요' },
+  'clip-text': { t: '그림 글자가 지워져요', fix: '<code>.is-samsung</code>에서 <code>background: none; color: 단색</code>' },
+  line: { t: '테두리 색이 바뀌어요', fix: '<code>.gdg-ring</code> + <code>--ring-c</code> — 글자(█)로 칠한 1px 고리' },
+  shadow: { t: '그림자가 회청색이 돼요', fix: '어두운 막이면 <code>data-gdg="dim"</code> + <code>[data-gdg-hole]</code>' },
+  image: { t: '밝은 그림이 눌려요', fix: '<code>data-gdg="logo"</code> — 같은 그림을 그린 캔버스로 바꿔 끼워요' },
+  'image-unknown': { t: '그림 밝기를 읽지 못했어요', fix: '밝은 그림이면 눌려요. 밝다면 <code>data-gdg="logo"</code>' },
+  svg: { t: 'SVG 칠이 눌려요', fix: '<code>&lt;img&gt;</code>로 빼서 <code>data-gdg="logo"</code>, 또는 마스크 사본(2단계 자동 수정)' }
+};
+const READY_WAIT = 3500;
+
+const $ = (s) => document.querySelector(s);
+const stage = $('#stage');
+const state = {
+  url: '',
+  via: null,              // 'lib' | 'proxy'
+  view: 'compare',        // 갤럭시 칸 — 'before'(대응 전) · 'compare'(좌우 비교, 기본) · 'after'(대응 후)
+  split: 50,              // 비교 손잡이 자리(%) — 왼쪽이 대응 전, 오른쪽이 대응 후
+  risk: true, kept: true, syncScroll: true, syncClick: true,
+  frames: {},             // key → { key, dev, mode, el, iframe, ready, hello, risks, protected, kept }
+  nodes: {}               // 기기 key → 틀 요소
+};
+/* 갤럭시 칸은 iframe 두 개 — 대응 켬(gfix)과 대응 끔(graw). 둘 다 늘 같은 흐름을 따라가고, 토글은 보이는 쪽만 바꾼다.
+   그래서 흐름 중간에 대응을 켜고 꺼도 처음으로 돌아가지 않고 같은 화면에서 전후를 비교한다. */
+const isGalaxy = (f) => f.key === 'gfix' || f.key === 'graw';
+const activeGalaxy = () => state.frames[state.view === 'before' ? 'graw' : 'gfix'];
+const twinOf = (f) => state.frames[f.key === 'gfix' ? 'graw' : 'gfix'];
+const visibleFrames = () => [state.frames.orig, state.frames.ios, activeGalaxy()].filter(Boolean);
+
+/* ── 기기 틀 ── */
+function chromeFor(dev, host) {
+  const top = document.createElement('div');
+  const bottom = document.createElement('div');
+  if (dev.key === 'ios') {
+    bottom.innerHTML = `<div class="pill">${host}</div>`;
+  } else if (dev.key === 'galaxy') {
+    top.innerHTML = `<div class="sb"><span>9:41</span><span>5G ▮▮▮ 88%</span></div><div class="bar"><div class="addr">${host}</div><span class="moon" title="어둡게 보기 켬"></span></div>`;
+    bottom.innerHTML = '<span>‹</span><span>›</span><span>⌂</span><span>❐</span><span>≡</span>';
+  }
+  return { top: top.innerHTML, bottom: bottom.innerHTML };
+}
+
+function build() {
+  stage.innerHTML = '';
+  const tpl = $('#device-tpl');
+  for (const dev of DEVICES) {
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    node.classList.add(`device--${dev.key}`);
+    node.querySelector('.device__cap b').textContent = dev.title;
+    node.querySelector('.device__cap span').textContent = dev.sub;
+    const screen = node.querySelector('.device__screen');
+    screen.style.width = dev.w + 'px';
+    screen.style.height = dev.h + 'px';
+    const iframe = node.querySelector('iframe');
+    iframe.title = `${dev.title} 화면`;
+    stage.append(node);
+    state.nodes[dev.key] = node;
+    const add = (key, mode, el) => {
+      el.name = `gdg:${mode}`;   // 칸 안에서 페이지를 넘겨도 런타임이 모드를 기억한다
+      state.frames[key] = { key, dev, mode, el: node, iframe: el, ready: false, hello: null, risks: [], protected: 0 };
+    };
+    if (dev.key === 'galaxy') {
+      const raw = document.createElement('iframe');
+      raw.title = `${dev.title} 화면 (대응 끔)`;
+      iframe.title = `${dev.title} 화면 (대응 켬)`;
+      iframe.after(raw);
+      add('gfix', 'sim', iframe);
+      add('graw', 'sim-nofix', raw);
+      /* 좌우 비교 — 위 화면(대응 후)을 손잡이 자리에서 잘라 아래 화면(대응 전)이 왼쪽에 보이게 한다 */
+      const cmp = document.createElement('div');
+      cmp.className = 'cmp';
+      cmp.hidden = true;
+      cmp.innerHTML = '<span class="cmp__tag cmp__tag--l">대응 전</span><span class="cmp__tag cmp__tag--r">대응 후</span>' +
+        '<div class="cmp__handle" role="slider" tabindex="0" aria-label="비교 위치 — 왼쪽 대응 전 · 오른쪽 대응 후" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">' +
+        '<span class="cmp__line"></span><span class="cmp__knob"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>';
+      node.querySelector('.device__view').append(cmp);
+      wireCompare(cmp);
+    } else add(dev.key, dev.mode, iframe);
+  }
+  showGalaxy();
+  fit();
+}
+
+/* 갤럭시 칸 보이기 — 대응 전 · 후는 한쪽만 앞에, 비교는 둘 다 보이고 위(대응 후)를 손잡이 자리에서 자른다.
+   숨은 쪽도 화면은 그대로 살아 있고 같은 흐름을 따라간다 */
+function showGalaxy() {
+  const fix = state.frames.gfix, raw = state.frames.graw;
+  const shown = (f, on) => {
+    f.iframe.classList.toggle('is-standby', !on);
+    if (on) { f.iframe.removeAttribute('aria-hidden'); f.iframe.removeAttribute('tabindex'); }
+    else { f.iframe.setAttribute('aria-hidden', 'true'); f.iframe.setAttribute('tabindex', '-1'); }
+  };
+  shown(fix, state.view !== 'before');
+  shown(raw, state.view !== 'after');
+  fix.iframe.style.clipPath = state.view === 'compare' ? `inset(0 0 0 ${state.split}%)` : '';
+  fix.iframe.style.zIndex = state.view === 'compare' ? '2' : '';   // 비교 — 대응 후를 대응 전 위에
+  const node = state.nodes.galaxy;
+  const cmp = node.querySelector('.cmp');
+  cmp.hidden = state.view !== 'compare';
+  cmp.style.setProperty('--split', state.split + '%');
+  cmp.querySelector('.cmp__handle').setAttribute('aria-valuenow', String(Math.round(state.split)));
+}
+
+/* 비교 손잡이 — 끌거나(포인터 캡처) 방향키로 옮긴다 */
+function wireCompare(cmp) {
+  const handle = cmp.querySelector('.cmp__handle');
+  const view = cmp.parentElement;
+  const move = (clientX) => {
+    const r = view.getBoundingClientRect();
+    state.split = Math.min(100, Math.max(0, ((clientX - r.left) / r.width) * 100));
+    showGalaxy();
+  };
+  handle.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    cmp.classList.add('is-dragging');
+    move(e.clientX);
+  });
+  handle.addEventListener('pointermove', (e) => { if (handle.hasPointerCapture(e.pointerId)) move(e.clientX); });
+  const end = (e) => { if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId); cmp.classList.remove('is-dragging'); };
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  handle.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 20 : 5;
+    if (e.key === 'ArrowLeft') state.split = Math.max(0, state.split - step);
+    else if (e.key === 'ArrowRight') state.split = Math.min(100, state.split + step);
+    else if (e.key === 'Home') state.split = 0;
+    else if (e.key === 'End') state.split = 100;
+    else return;
+    e.preventDefault();
+    showGalaxy();
+  });
+}
+
+function fit() {
+  const dockH = document.body.classList.contains('is-landing') ? 0 : ($('#dock').offsetHeight || 0) + 24;
+  const H = stage.clientHeight - 48 - 64 - dockH;   // 위아래 여백 · 이름표 · 아래 배지 · 떠 있는 막대
+  const W = stage.clientWidth - 64 - 32 * (DEVICES.length - 1);
+  const totalW = DEVICES.reduce((s, d) => s + d.w + d.pad * 2, 0);
+  const maxH = Math.max(...DEVICES.map((d) => d.h + d.pad * 2));
+  const narrow = window.innerWidth <= 1100;
+  let k = Math.min(1, H / maxH, W / totalW);
+  if (window.innerWidth <= 760) {
+    /* 휴대폰 — 기기 하나가 화면 폭에 맞게. 옆으로 넘기면 다음 기기에 딱 맞춰 선다(scroll-snap) */
+    const maxW = Math.max(...DEVICES.map((d) => d.w + d.pad * 2));
+    k = Math.min(0.9, (stage.clientWidth - 48) / maxW);
+  } else if (narrow) {
+    /* 좁은 창 — 세 칸이 가로폭에 들어오게 줄인다(너무 작아지면 가로로 밀어 본다) */
+    k = Math.min(0.62, (stage.clientWidth - 32 - 32 * (DEVICES.length - 1)) / totalW);
+    k = Math.max(0.3, k);
+  } else k = Math.max(0.36, k);
+  for (const dev of DEVICES) {
+    const el = state.nodes[dev.key];
+    const fitBox = el.querySelector('.device__fit');
+    const body = el.querySelector('.device__body');
+    fitBox.style.width = (dev.w + dev.pad * 2) * k + 'px';
+    fitBox.style.height = (dev.h + dev.pad * 2) * k + 'px';
+    body.style.transform = `scale(${k})`;
+  }
+}
+
+/* ── 불러오기 ── */
+function normalize(raw) {
+  raw = raw.trim();
+  if (!raw) return location.origin + '/demo/';
+  if (raw.startsWith('/')) return location.origin + raw;
+  if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+  return new URL(raw).href;
+}
+function libSrc(url, mode) {
+  const u = new URL(url);
+  u.searchParams.set('gdg', mode);
+  return u.href;
+}
+function proxySrc(url, mode) {
+  return `/api/proxy?mode=${encodeURIComponent(mode)}&url=${encodeURIComponent(url)}`;
+}
+
+/* 칸을 열 때마다 iframe 을 새로 만들어 끼운다. 같은 주소는 다시 열리지 않고, 막힌 주소(X-Frame-Options 등)를
+   한 번 시도한 iframe 은 일부 브라우저에서 다음 주소도 열지 않았다(앱 내장 브라우저에서 흰 화면) */
+function navigate(f, src) {
+  const old = f.iframe;
+  const fresh = document.createElement('iframe');
+  fresh.title = old.title;
+  fresh.name = old.name;
+  fresh.className = old.className;
+  for (const a of ['aria-hidden', 'tabindex']) if (old.hasAttribute(a)) fresh.setAttribute(a, old.getAttribute(a));
+  fresh.setAttribute('loading', 'eager');
+  fresh.src = src;
+  old.replaceWith(fresh);
+  f.iframe = fresh;
+}
+
+let loadSeq = 0;
+function load(url, via) {
+  const seq = ++loadSeq;
+  state.url = url;
+  state.via = via || null;
+  const host = new URL(url).host;
+  for (const f of Object.values(state.frames)) {
+    const mode = f.mode;
+    f.ready = false; f.hello = null; f.risks = []; f.protected = 0; f.kept = []; f.screen = null;
+    f.iframe.name = `gdg:${mode}`;
+    const c = chromeFor(f.dev, host);
+    f.el.querySelector('.chrome--top').innerHTML = c.top;
+    f.el.querySelector('.chrome--bottom').innerHTML = c.bottom;
+    f.el.querySelector('.device__badge').textContent = '';
+    /* 프록시 칸의 격리는 응답 헤더(Content-Security-Policy: sandbox)가 맡는다. iframe sandbox 속성은 쓰지 않는다 —
+       일부 브라우저 환경(앱 내장 브라우저 등)이 sandbox 속성이 붙은 칸의 문서 요청을 막아 흰 화면이 됐다. */
+    navigate(f, state.via === 'proxy' ? proxySrc(url, mode) : libSrc(url, mode));
+  }
+  showGalaxy();   // 새 iframe 에 보이기 · 자르기를 다시 건다
+  basket = loadBasket(url);
+  if (!rec && !play) flows = loadFlows(url);
+  renderRisks();
+  renderBasket();
+  renderFlows();
+  setStatus('불러오는 중…');
+  const q = new URLSearchParams(location.search);
+  q.set('url', url);
+  history.replaceState(null, '', '?' + q.toString());
+
+  if (!state.via) {
+    /* 라이브러리가 붙어 있으면 gdg:ready 가 온다. 안 오면 프록시로 다시 연다 */
+    setTimeout(() => {
+      if (seq !== loadSeq) return;
+      const any = Object.values(state.frames).some((f) => f.ready);
+      if (any) { state.via = 'lib'; setStatus(); }
+      else load(url, 'proxy');
+    }, READY_WAIT);
+  } else {
+    setTimeout(() => { if (seq === loadSeq) setStatus(); }, READY_WAIT);
+  }
+}
+
+function setStatus(text) {
+  const el = $('#status');
+  if (text) { el.innerHTML = `<span class="dot busy"></span>${text}`; return; }
+  const ok = visibleFrames().filter((f) => f.ready).length;
+  if (state.via === 'lib') { el.innerHTML = `<span class="dot on"></span>${ok}/3`; el.title = '라이브러리 연동으로 열었어요'; }
+  else if (state.via === 'proxy') { el.innerHTML = `<span class="dot proxy"></span>${ok}/3`; el.title = '라이브러리가 없어 프록시로 열었어요'; }
+  else { el.innerHTML = '<span class="dot"></span>'; el.title = ''; }
+}
+
+/* ── 칸과 대화 ── */
+function post(f, msg) {
+  if (f.iframe.contentWindow) f.iframe.contentWindow.postMessage(msg, '*');   // 명령에는 요소 주소만 싣는다
+}
+/* all: 다른 칸 모두에게(동기화 켬). 아니면 갤럭시 두 칸끼리만 — 숨은 쪽이 보이는 쪽과 늘 같은 화면에 있어야 한다 */
+function relay(from, d, all) {
+  const msg = JSON.parse(JSON.stringify(d));   // 받은 그대로 — 요소 주소 · 지문 · 좌표 비율
+  const to = all ? Object.values(state.frames).filter((o) => o !== from) : isGalaxy(from) ? [twinOf(from)] : [];
+  for (const o of to) post(o, msg);
+}
+function frameOf(source) {
+  return Object.values(state.frames).find((f) => f.iframe.contentWindow === source);
+}
+window.addEventListener('message', (e) => {
+  const f = frameOf(e.source);
+  const d = e.data;
+  if (!f || !d || typeof d.type !== 'string') return;
+  switch (d.type) {
+    case 'gdg:ready':
+      f.ready = true;
+      post(f, { type: 'gdg:hello' });
+      if (isGalaxy(f)) { post(f, { type: 'gdg:risk', show: state.risk }); renderRisks(); }
+      setStatus();
+      break;
+    case 'gdg:hello':
+      f.hello = d;
+      if (isGalaxy(f)) post(f, { type: 'gdg:risk', show: state.risk });
+      break;
+    case 'gdg:scroll':
+      if (rec && rec.armed) record(d);
+      relay(f, d, state.syncScroll);
+      break;
+    /* 한 칸에서 한 조작 — 다른 두 칸이 같은 흐름으로 따라간다 */
+    case 'gdg:click':
+    case 'gdg:pointer':
+    case 'gdg:wheel':
+    case 'gdg:input':
+    case 'gdg:key':
+    case 'gdg:submit':
+      if (rec && rec.armed) record(d);
+      relay(f, d, state.syncClick);
+      break;
+    case 'gdg:fullscan':
+      if (f.key === 'gfix' && scanWait && d.id === scanWait.id) scanWait.done(d);
+      break;
+    case 'gdg:risks':
+      if (!isGalaxy(f)) break;
+      f.risks = Array.isArray(d.items) ? d.items : [];
+      f.protected = d.protected || 0;
+      f.kept = Array.isArray(d.kept) ? d.kept : [];
+      if (d.screen && typeof d.screen === 'object') f.screen = d.screen;
+      if (typeof d.fix === 'boolean') f.hasFix = d.fix;
+      if (d.stack && typeof d.stack === 'object') f.stack = d.stack;
+      renderRisks();
+      renderBasket();
+      break;
+  }
+});
+
+/* ── 위험 목록 ── */
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+const KEPT = {
+  face: { t: '캔버스 면으로 지켰어요', d: '밝은 면 밑에 캔버스를 깔아 원래 색으로 칠했어요' },
+  logo: { t: '캔버스 그림으로 바꿨어요', d: '그림을 같은 모양의 캔버스로 바꿔 끼웠어요' },
+  text: { t: '캔버스 글자로 그렸어요', d: '연한 색 글자를 캔버스에 그리고 원래 글자는 투명하게 뒀어요' },
+  dim: { t: '캔버스 막으로 그렸어요', d: '어두운 막을 캔버스에 그리고 구멍 자리만 지웠어요' }
+};
+
+/* 대응으로 바뀐 곳 — 대응 후 칸의 캔버스 가운데, 대응 전 칸에는 없는 것(앱이 원래 쓰던 캔버스는 양쪽에 다 있다) */
+function keptDiff() {
+  const fix = state.frames.gfix, raw = state.frames.graw;
+  if (!fix || !fix.ready) return [];
+  const before = new Set((raw && raw.kept || []).map((k) => k.path + '|' + k.kind));
+  return (fix.kept || []).filter((k) => !before.has(k.path + '|' + k.kind));
+}
+
+let keptTimer = 0;
+function postKept(diff) {
+  clearTimeout(keptTimer);
+  keptTimer = setTimeout(() => {
+    const show = state.kept && state.view !== 'before';
+    post(state.frames.gfix, { type: 'gdg:kept', show, paths: diff.map((k) => ({ path: k.path, kind: k.kind })) });
+    post(state.frames.graw, { type: 'gdg:kept', show: false, paths: [] });
+  }, 120);
+}
+
+function renderRisks() {
+  const fix = state.frames.gfix, raw = state.frames.graw;
+  const g = activeGalaxy();
+  const list = (g ? g.risks : []).filter((r) => r.visible !== false);
+  const n = list.length;
+  const nBefore = raw ? (raw.risks || []).filter((r) => r.visible !== false).length : 0;
+  const diff = state.view === 'before' ? [] : keptDiff();
+  const ready = g && g.ready;
+  const bothReady = fix && fix.ready && raw && raw.ready;
+
+  const count = $('#risk-count');
+  count.textContent = n;
+  count.classList.toggle('hot', n > 0);
+  $('#kept-count').textContent = diff.length;
+
+  /* 요약 — 숫자의 범위는 "지금 갤럭시 칸에 보이는 한 화면"이다. 그 사실을 화면 이름과 함께 먼저 밝힌다.
+     서비스 전체 · 흐름 단위는 수정 목록(전체 검사 · 흐름 재생)에서 모은다 */
+  const sc = (g && g.screen) || (fix && fix.screen) || null;
+  /* 대응 후 칸에 삼성 표시(is-samsung)가 없으면 사이트에 대응 코드가 아직 없다 — 전후가 같은 이유 */
+  const noFix = state.view !== 'before' && fix && fix.ready && fix.hasFix === false && n > 0;
+  let riskCell;
+  if (state.view === 'compare') {
+    riskCell = `<div class="stat stat--risk${n ? '' : ' is-zero'}"><b>${bothReady ? `${nBefore}<i>→</i>${n}` : '–'}</b><span>눌리는 요소 · 대응 전 → 후</span></div>`;
+  } else {
+    riskCell = `<div class="stat stat--risk${n ? '' : ' is-zero'}"><b>${ready ? n : '–'}</b><span>${state.view === 'after' ? '대응 후에도 눌리는 요소' : '대응 전 · 눌리는 요소'}</span></div>`;
+  }
+  const keptCell = `<div class="stat stat--safe"><b>${state.view === 'before' ? '–' : (fix && fix.ready ? diff.length : '–')}</b><span>${state.view === 'before' ? '대응 코드가 꺼져 있어요' : '대응으로 지킨 요소'}</span></div>`;
+  const scope = `<div class="scope">
+      <span class="scope__tag">지금 화면</span>
+      <b class="scope__name" title="${esc(sc ? [sc.where, sc.href].filter(Boolean).join(' · ') : '')}">${esc(sc ? sc.heading : '여는 중…')}</b>
+    </div>`;
+  const note = noFix
+    ? `<p class="stats__note is-warn">아직 갤럭시 대응 코드가 없는 사이트예요. 대응 전 · 후가 같아요.</p>`
+    : '';
+  $('#summary').innerHTML = state.url ? scope + riskCell + keptCell + note : '';
+
+  const empty = $('#risk-empty');
+  empty.hidden = n > 0;
+  const allClear = !n && ready && state.view !== 'before' && diff.length;
+  empty.classList.toggle('is-ok', !!allClear);
+  empty.textContent = allClear ? '눌리는 요소가 없어요' : ready && !n ? '눌리는 요소가 없어요' : '여는 중…';
+
+  const node = state.nodes.galaxy;
+  if (node) {
+    const badge = node.querySelector('.device__badge');
+    const kept = diff.length;
+    badge.textContent = !state.url || !ready ? ''
+      : state.view === 'compare' ? (bothReady ? `위험 ${nBefore} → ${n}` : '')
+      : n ? `위험 ${n}` : '위험 없음';
+    badge.title = state.url && ready ? `이 화면 기준 · 지킨 요소 ${kept}` : '';
+    badge.classList.toggle('is-risk', n > 0);
+    badge.classList.toggle('is-ok', !n && !!ready);
+  }
+
+  $('#risks').innerHTML = list.map((r, i) => {
+    const k = KIND[r.kind] || { t: r.kind, fix: '' };
+    return `<li><button type="button" class="risk" data-i="${i}"><span class="risk__kind${/^image|svg/.test(r.kind) ? ' is-image' : ''}">${k.t}</span><span class="risk__label">${esc(r.label)}</span><span class="risk__fix">${k.fix}</span></button></li>`;
+  }).join('');
+  $('#risks').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    const r = list[+b.dataset.i];
+    for (const f of Object.values(state.frames)) post(f, { type: 'gdg:focus', path: r.path });
+  }));
+
+  /* 지킨 요소 목록 */
+  $('#kept').innerHTML = diff.map((k, i) => {
+    const m = KEPT[k.kind] || KEPT.face;
+    return `<li><button type="button" class="risk risk--kept" data-i="${i}"><span class="risk__kind is-kept">${m.t}</span><span class="risk__label">${esc(k.label)}</span><span class="risk__fix">${m.d}</span></button></li>`;
+  }).join('');
+  $('#kept').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+    const k = diff[+b.dataset.i];
+    for (const f of Object.values(state.frames)) post(f, { type: 'gdg:focus', path: k.path });
+  }));
+  const keptEmpty = $('#kept-empty');
+  keptEmpty.hidden = diff.length > 0;
+  keptEmpty.textContent = state.view === 'before' ? '대응 전에는 없어요' : fix && fix.ready ? '바뀐 요소가 없어요' : '여는 중…';
+
+  postKept(diff);
+}
+
+/* ── 수정 목록(바구니) — 화면을 넘기며 "대응 후에도 남은" 위험을 화면별로 담는다 ──
+   이 브라우저에만 사이트별로 기억한다(편의 기능 · 못 쓰면 이번 화면에서만) */
+const CALIBRATION = '2026-10-28 · Galaxy S26 FE · 삼성 인터넷 29';
+let basket = { screens: [], project: { name: '', repo: '', stack: 'vanilla', note: '' } };
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* 저장 못 해도 이번 화면은 된다 */ } }
+};
+function loadBasket(url) {
+  const saved = store.get('gdg-basket:' + url);
+  const project = store.get('gdg-project:' + url) || {};
+  return {
+    screens: saved && Array.isArray(saved.screens) ? saved.screens : [],
+    project: {
+      name: project.name || '', repo: project.repo || '', note: project.note || '',
+      stack: STACKS[project.stack] ? project.stack : 'vanilla',
+      /* 직접 고른 것만 기억한다 — 자동으로 알아낸 것은 열 때마다 다시 알아낸다 */
+      stackSource: project.stackSource === 'manual' ? 'manual' : '',
+      stackName: project.stackSource === 'manual' ? STACKS[project.stack] || '' : '',
+      stackWhy: ''
+    }
+  };
+}
+function saveBasket() {
+  if (!state.url) return;
+  store.set('gdg-basket:' + state.url, { screens: basket.screens });
+  store.set('gdg-project:' + state.url, basket.project);
+}
+const screenKey = (sc) => (sc.href || '') + '|' + (sc.heading || '');
+/* 수정 목록에 넣는다 — 같은 화면이면 요소는 새로 바꾸고, 담긴 길(출처)은 합친다 */
+function putScreen(sc, source) {
+  const i = basket.screens.findIndex((x) => x.key === sc.key);
+  const prev = i >= 0 ? basket.screens[i].sources || [] : [];
+  const next = { ...sc, sources: [...new Set([...prev, ...(sc.sources || []), source])] };
+  if (i >= 0) basket.screens[i] = next; else basket.screens.push(next);
+}
+/* 담을 거리 — 늘 "대응 후" 칸 기준(대응 코드를 켜고도 남은 것이 고칠 거리다) */
+function currentPick() {
+  const fix = state.frames.gfix;
+  if (!fix || !fix.ready || !fix.screen) return null;
+  const items = (fix.risks || []).filter((r) => r.visible !== false)
+    .map((r) => ({ kind: r.kind, sel: r.sel || r.label, text: r.text || '', orig: r.orig || '', path: r.path, label: r.label }));
+  return { key: screenKey(fix.screen), heading: fix.screen.heading, href: fix.screen.href, where: fix.screen.where || '', items };
+}
+/* 지금 화면의 위험 요소가 수정 목록에 이미 다 들어 있나 — 이 화면 항목이든, 전체 검사의 "공통 요소"든 */
+const itemKey = (it) => `${it.sel}|${it.kind}|${it.orig}`;
+function coverage(pick) {
+  const had = pick ? basket.screens.find((x) => x.key === pick.key) : null;
+  const common = basket.screens.filter((x) => x.common);
+  const inCommon = new Set(common.flatMap((x) => x.items.map(itemKey)));
+  const covered = new Set([...(had ? had.items.map(itemKey) : []), ...inCommon]);
+  const missing = pick ? pick.items.filter((it) => !covered.has(itemKey(it))) : [];
+  const sources = [...new Set([...(had ? had.sources || [] : []), ...(pick && pick.items.some((it) => inCommon.has(itemKey(it))) ? common.flatMap((x) => x.sources || []) : [])])];
+  return { had, inCommon, missing, sources };
+}
+function renderBasket() {
+  const pick = currentPick();
+  const add = $('#add-screen');
+  const cov = coverage(pick);
+  const done = !!pick && pick.items.length > 0 && cov.missing.length === 0;
+  add.disabled = !pick || !pick.items.length || done;
+  add.classList.toggle('is-done', done);
+  add.querySelector('use').setAttribute('href', done ? '#i-check' : '#i-plus');
+  if (!scanWait) $('#scan-all').disabled = !(state.frames.gfix && state.frames.gfix.ready) || !!play;
+  $('#rec-btn').disabled = !!play || (!rec && !(state.frames.gfix && state.frames.gfix.ready));
+  add.querySelector('span').textContent = !pick ? '지금 화면 담기'
+    : !pick.items.length ? '고칠 게 없어요'
+    : done ? '담겨 있어요'
+    : cov.had || cov.inCommon.size ? `새 요소 ${cov.missing.length}개 담기`
+    : `지금 화면 담기 · ${pick.items.length}`;
+  add.title = done ? '이 화면의 위험 요소가 모두 수정 목록에 들어 있어요' : '';
+  const nScreens = basket.screens.length;
+  const nItems = basket.screens.reduce((n, x) => n + x.items.length, 0);
+  const srcs = [...new Set(basket.screens.flatMap((x) => x.sources || []))].map(sourceLabel);
+  $('#basket-sum').textContent = nScreens ? `화면 ${nScreens} · 요소 ${nItems}` : '비어 있어요';
+  $('#basket-sum').title = nScreens ? `담은 길: ${srcs.join(' + ')}` : '';
+  $('#dock').classList.toggle('has-items', nScreens > 0);
+  $('#basket-clear').hidden = !nScreens;
+  $('#open-fix').disabled = !nItems;
+}
+$('#add-screen').addEventListener('click', () => {
+  const pick = currentPick();
+  if (!pick || !pick.items.length) return;
+  const { inCommon } = coverage(pick);
+  putScreen({ ...pick, items: pick.items.filter((it) => !inCommon.has(itemKey(it))) }, 'manual');
+  saveBasket();
+  renderBasket();
+});
+/* 하단 막대 위 잠깐 알림 */
+function dockToast(text) {
+  const el = $('#scan-msg');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(dockToast.t);
+  dockToast.t = setTimeout(() => { el.hidden = true; }, 3200);
+}
+/* 숨은 화면까지 한 번에 검사 — 대응 후 칸에 맡기고 결과를 화면별로 담는다(같은 요소가 여러 화면에 있으면 "공통 요소") */
+let scanWait = null;
+$('#scan-all').addEventListener('click', () => {
+  const fix = state.frames.gfix;
+  if (!fix || !fix.ready || scanWait) return;
+  const btn = $('#scan-all');
+  const id = Date.now();
+  btn.disabled = true;
+  btn.querySelector('span').textContent = '검사하는 중…';
+  const finish = (d) => {
+    clearTimeout(scanWait.timer);
+    scanWait = null;
+    btn.disabled = false;
+    btn.querySelector('span').textContent = '숨은 화면까지 검사';
+    if (!d) { dockToast('검사가 끝나지 않았어요. 다시 불러온 뒤 해 보세요'); return; }
+    /* 지금 보이는 화면은 손으로 담을 때와 같은 열쇠를 써서 겹치지 않게 한다 */
+    const screens = groupCommon((d.screens || []).map((x) => ({ ...x, key: x.hidden ? 'scan:' + x.key : screenKey(x) })));
+    for (const sc of screens) {
+      if (sc.common) sc.key = 'scan:common';
+      putScreen(sc, 'scan');
+    }
+    saveBasket();
+    renderBasket();
+    const nScreens = screens.filter((x) => !x.common).length;
+    const common = screens.find((x) => x.common);
+    const nItems = screens.reduce((a, x) => a + x.items.length, 0);
+    dockToast(nItems ? `화면 ${nScreens}개${common ? ` · 공통 ${common.items.length}개` : ''}를 담았어요` : '고칠 게 없어요');
+  };
+  scanWait = { id, done: finish, timer: setTimeout(() => finish(null), 45000) };
+  post(fix, { type: 'gdg:fullscan', id });
+});
+$('#basket-clear').addEventListener('click', () => {
+  basket.screens = [];
+  saveBasket();
+  renderBasket();
+});
+
+/* 수정 요청 창 */
+const dialog = $('#fix-dialog');
+function report() {
+  const viewer = location.origin + location.pathname + '?url=' + encodeURIComponent(state.url);
+  return {
+    site: state.url,
+    viewer: /^https?:\/\/(localhost|127\.0\.0\.1)/.test(location.origin) ? '' : viewer,   // 내 컴퓨터 주소는 팀원이 못 연다
+    hasRuntime: state.via === 'lib',
+    project: basket.project,
+    screens: basket.screens,
+    createdAt: new Date().toISOString(),
+    calibration: CALIBRATION
+  };
+}
+function renderFix() {
+  const n = basket.screens.reduce((a, x) => a + x.items.length, 0);
+  $('#fix-count').textContent = `${basket.screens.length}개 · 요소 ${n}개`;
+  $('#fix-screens').innerHTML = basket.screens.map((x, i) =>
+    `<li${x.common ? ' class="is-common"' : ''}><div><b>${esc(x.common ? '공통 요소 · 여러 화면' : x.heading || '(제목 없음)')}</b><span>${esc(x.where || x.href)}</span>` +
+    `<span class="src">${(x.sources || []).map((src) => `<i>${esc(sourceLabel(src))}</i>`).join('')}</span></div><em>${x.items.length}</em>` +
+    `<button type="button" class="btn btn--text btn--assistive btn--sm btn--icon" data-rm="${i}" aria-label="${esc(x.heading)} 빼기"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></li>`
+  ).join('');
+  $('#fix-screens').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', () => {
+    basket.screens.splice(+b.dataset.rm, 1);
+    saveBasket();
+    renderBasket();
+    renderFix();
+  }));
+  applyStack();
+  $('#fix-text').value = n ? buildFixPrompt(report()) : '담은 요소가 없어요. 화면에서 "수정 목록에 담기"를 눌러 주세요.';
+  $('#fix-doc-meta').textContent = n ? `${$('#fix-text').value.length.toLocaleString()}자 · 펼치지 않아도 복사 · 내려받기가 돼요` : '';
+  $('#fix-copy').disabled = !n;
+  $('#fix-download').disabled = !n;
+}
+$('#open-fix').addEventListener('click', () => {
+  $('#fx-name').value = basket.project.name;
+  $('#fx-repo').value = basket.project.repo;
+  $('#fx-note').value = basket.project.note;
+  $('#fix-msg').textContent = '';
+  $('#fix-doc').open = false;   // 지시서는 접어 두고 시작한다
+  repoStack.key = '__open__';   // 열 때마다 저장소를 다시 본다
+  checkRepo();
+  renderFix();
+  dialog.showModal();
+});
+for (const [id, key] of [['#fx-name', 'name'], ['#fx-repo', 'repo'], ['#fx-note', 'note']]) {
+  $(id).addEventListener('input', (e) => { basket.project[key] = e.target.value.trim(); saveBasket(); renderFix(); });
+}
+/* ── 스택 — 직접 고르지 않는다. ① 공개 저장소의 package.json ② 열린 사이트의 코드 흔적 순으로 알아낸다 ── */
+const repoStack = { key: '', result: null, note: '', pending: false };
+let repoTimer = 0;
+function siteStack() {
+  const f = [state.frames.gfix, state.frames.graw, state.frames.orig].find((x) => x && x.stack);
+  return f ? f.stack : null;
+}
+function applyStack() {
+  const p = basket.project;
+  const manual = p.stackSource === 'manual';
+  if (!manual) {
+    const st = repoStack.result || siteStack();
+    if (st) { p.stack = st.id; p.stackName = st.name; p.stackWhy = st.why; p.stackSource = repoStack.result ? 'repo' : 'site'; }
+    else { p.stack = 'vanilla'; p.stackName = ''; p.stackWhy = ''; p.stackSource = ''; }
+  }
+  $('#fx-stack-name').textContent = p.stackName || STACKS[p.stack] || '알아내는 중…';
+  $('#fx-stack-src').textContent = manual ? '직접 고름' : p.stackSource === 'repo' ? '저장소에서 알아냄' : p.stackSource === 'site' ? '사이트에서 알아냄' : '';
+  $('#fx-stack-src').dataset.src = manual ? 'manual' : p.stackSource;
+  $('#fx-stack-why').textContent = manual ? '자동으로 알아낸 값 대신 직접 고른 값을 써요.'
+    : repoStack.pending ? '저장소를 읽는 중이에요…'
+    : [p.stackWhy, repoStack.note].filter(Boolean).join(' · ');
+  $('#fx-stack-edit').textContent = manual ? '자동으로 되돌리기' : '직접 고르기';
+  $('#fx-stack').hidden = !manual;
+  document.querySelectorAll('[data-stack]').forEach((b) => pressed(b, manual && b.dataset.stack === p.stack));
+}
+/* 공개 저장소면 package.json 을 읽는다. 비공개 · 없음이면 조용히 사이트 결과를 쓴다(2단계 GitHub 로그인에서 비공개도 읽는다) */
+async function checkRepo() {
+  const parsed = parseRepo(basket.project.repo);
+  const key = parsed ? `${parsed.owner}/${parsed.repo}/${parsed.path}` : '';
+  if (key === repoStack.key) return;
+  repoStack.key = key;
+  repoStack.result = null;
+  repoStack.note = '';
+  if (!parsed) { renderFix(); return; }
+  repoStack.pending = true;
+  renderFix();
+  const url = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/HEAD/${parsed.path ? parsed.path + '/' : ''}package.json`;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 5000);
+    const res = await fetch(url, { signal: ctl.signal });
+    clearTimeout(t);
+    if (key !== repoStack.key) return;
+    if (res.ok) repoStack.result = stackFromPackage(await res.json());
+    else repoStack.note = res.status === 404 ? '저장소가 비공개이거나 package.json 이 없어 사이트에서 알아냈어요' : '저장소를 읽지 못해 사이트에서 알아냈어요';
+  } catch (e) {
+    if (key === repoStack.key) repoStack.note = '저장소를 읽지 못해 사이트에서 알아냈어요';
+  }
+  if (key !== repoStack.key) return;
+  repoStack.pending = false;
+  renderFix();
+}
+$('#fx-repo').addEventListener('input', () => { clearTimeout(repoTimer); repoTimer = setTimeout(checkRepo, 600); });
+$('#fx-stack-edit').addEventListener('click', () => {
+  const p = basket.project;
+  if (p.stackSource === 'manual') p.stackSource = '';
+  else { p.stackSource = 'manual'; p.stackName = STACKS[p.stack]; p.stackWhy = ''; }
+  saveBasket();
+  renderFix();
+});
+document.querySelectorAll('[data-stack]').forEach((b) => b.addEventListener('click', () => {
+  const p = basket.project;
+  p.stack = b.dataset.stack;
+  p.stackSource = 'manual';
+  p.stackName = STACKS[p.stack];
+  p.stackWhy = '';
+  saveBasket();
+  renderFix();
+}));
+function flash(msg) {
+  const el = $('#fix-msg');
+  el.textContent = msg;
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => { el.textContent = ''; }, 2400);
+}
+$('#fix-copy').addEventListener('click', async () => {
+  const text = $('#fix-text').value;
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const ta = $('#fix-text');
+    ta.focus();
+    ta.select();
+    try { document.execCommand('copy'); } catch (e2) { flash('복사하지 못했어요. 미리보기를 직접 선택해 복사해 주세요'); return; }
+  }
+  flash('복사했어요. Claude Code 세션에 붙여 넣으세요');
+});
+$('#fix-download').addEventListener('click', () => {
+  const host = (() => { try { return new URL(state.url).host.replace(/[^\w.-]/g, '_'); } catch (e) { return 'site'; } })();
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('#fix-text').value], { type: 'text/markdown;charset=utf-8' }));
+  a.download = `gdg-fix-${host}-${ymd}.md`;
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  flash(`${a.download} 을 내려받았어요`);
+});
+dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });   // 바깥을 누르면 닫는다
+
+/* 스택 도움말 — 디자이너에게 낯선 말(바닐라 등)을 풀어 준다 */
+const helpBtn = $('#stack-help'), tip = $('#stack-tip');
+const setTip = (open) => { tip.hidden = !open; helpBtn.setAttribute('aria-expanded', String(open)); };
+helpBtn.addEventListener('click', (e) => { e.stopPropagation(); setTip(tip.hidden); });
+dialog.addEventListener('click', (e) => { if (!tip.hidden && !tip.contains(e.target) && e.target !== helpBtn) setTip(false); });
+dialog.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !tip.hidden) { e.preventDefault(); setTip(false); helpBtn.focus(); } });
+dialog.addEventListener('close', () => setTip(false));
+
+/* ── 흐름 녹화 · 재생 ──
+   녹화: '조작 함께'가 이미 주고받는 메시지(클릭 · 제스처 · 휠 · 입력 · 키 · 제출 · 스크롤)를 시간 간격과 함께 모은다.
+   재생: 첫 화면부터 다시 열고 같은 순서 · 간격으로 네 화면에 보낸다. 화면이 바뀔 때마다 위험 요소를 수정 목록에 담는다.
+   흐름은 이 브라우저에 사이트별로 기억하고, .json 으로 내보내 팀원과 나눈다. */
+const FLOW_VERSION = 1;
+let flows = [];
+let rec = null;    // { armed, last, steps }
+let play = null;   // { flow, i, stop, lastKey, visited, added }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function loadFlows(url) { const v = store.get('gdg-flows:' + url); return Array.isArray(v) ? v : []; }
+function saveFlows() { if (state.url) store.set('gdg-flows:' + state.url, flows); }
+
+function record(d) {
+  const now = performance.now();
+  const msg = JSON.parse(JSON.stringify(d));
+  if (msg.type === 'gdg:input' && msg.secret) msg.value = '';   // 비밀번호는 남기지 않는다
+  rec.steps.push({ dt: Math.round(now - rec.last), msg });
+  rec.last = now;
+  renderFlowStatus();
+}
+/* 칸이 모두 열릴 때까지 — 애니메이션이 자리 잡을 시간을 조금 더 준다 */
+async function waitReady(settle = 1500) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < 40000) {
+    const fr = state.frames;
+    if (fr.orig.ready && fr.ios.ready && fr.gfix.ready && fr.graw.ready) break;
+    await sleep(200);
+  }
+  await sleep(settle);
+}
+const milestone = (m) => m && (m.type === 'gdg:click' || m.type === 'gdg:submit' || m.type === 'gdg:wheel'
+  || (m.type === 'gdg:pointer' && m.phase === 'up')
+  || (m.type === 'gdg:key' && m.kind === 'keydown' && (m.key === 'Enter' || m.key === 'Escape')));
+
+async function startRec() {
+  if (rec || play || !state.url) return;
+  rec = { armed: false, last: 0, steps: [] };
+  renderFlowStatus();
+  renderFlows();
+  load(state.url, state.via);   // 첫 화면부터 — 재생도 첫 화면에서 시작한다
+  await waitReady();
+  if (!rec) return;
+  rec.armed = true;
+  rec.last = performance.now();
+  renderFlowStatus();
+}
+function stopRec() {
+  if (!rec) return;
+  const steps = rec.steps;
+  rec = null;
+  if (steps.length) {
+    const d = new Date();
+    flows.unshift({
+      gdgFlow: FLOW_VERSION,
+      id: d.getTime().toString(36),
+      name: `흐름 ${flows.length + 1}`,
+      site: state.url,
+      createdAt: d.toISOString(),
+      steps
+    });
+    saveFlows();
+  }
+  renderFlowStatus();
+  renderFlows();
+  renderBasket();
+}
+
+/* 지금 대응 후 칸의 화면이 처음 보는 화면이면 수정 목록에 담는다 */
+function captureIfNew() {
+  const pick = currentPick();
+  if (!pick || pick.key === play.lastKey) return;
+  play.lastKey = pick.key;
+  play.visited += 1;
+  if (!pick.items.length) return;
+  putScreen(pick, 'flow:' + play.flow.name);
+  play.added += 1;
+  saveBasket();
+  renderBasket();
+}
+async function playFlow(flow) {
+  if (play || rec || !state.url) return;
+  play = { flow, i: 0, stop: false, lastKey: null, visited: 0, added: 0 };
+  renderFlowStatus();
+  renderFlows();
+  renderBasket();
+  load(state.url, state.via);
+  await waitReady();
+  captureIfNew();
+  const steps = flow.steps || [];
+  for (let i = 0; i < steps.length && !play.stop; i++) {
+    const st = steps[i];
+    await sleep(Math.min(Math.max(st.dt || 0, 16), 4000));
+    if (play.stop) break;
+    /* 화면을 바꿨을 만한 조작 다음에는 자리를 잡을 시간을 주고 담는다 */
+    if (i > 0 && milestone(steps[i - 1].msg)) {
+      await sleep(Math.max(0, 900 - (st.dt || 0)));
+      captureIfNew();
+    }
+    for (const f of Object.values(state.frames)) post(f, st.msg);
+    play.i = i + 1;
+    renderFlowStatus();
+  }
+  if (!play.stop) { await sleep(1800); captureIfNew(); }
+  const done = play;
+  play = null;
+  renderFlowStatus();
+  renderFlows(done);
+  renderBasket();
+  /* 흐름 목록은 접혀 있을 수 있으니 결과를 막대 위에도 알린다 */
+  dockToast(done.stop ? `재생을 멈췄어요 · 화면 ${done.added}개를 담았어요` : `흐름 재생 끝 · 화면 ${done.added}개를 담았어요`);
+}
+
+function renderFlowStatus() {
+  const box = $('#flow-status'), text = $('#flow-status-text'), veil = $('#play-veil');
+  box.hidden = !rec && !play;
+  veil.hidden = !play;
+  box.classList.toggle('is-rec', !!rec);
+  box.classList.toggle('is-play', !!play);
+  const stop = $('#flow-status-stop').querySelector('span');
+  if (rec) {
+    text.textContent = rec.armed ? `녹화 중 · ${rec.steps.length}단계 — 기기 화면에서 평소처럼 진행하세요` : '녹화 준비 중 — 첫 화면을 다시 여는 중이에요';
+    stop.textContent = '녹화 끝내기';
+  } else if (play) {
+    const n = (play.flow.steps || []).length;
+    text.textContent = play.i ? `재생 중 · ${play.i}/${n}단계 · 담은 화면 ${play.added}개` : '재생 준비 중 — 첫 화면을 다시 여는 중이에요';
+    stop.textContent = '멈추기';
+  }
+  const btn = $('#rec-btn');
+  btn.classList.toggle('is-rec', !!rec);
+  btn.querySelector('span:last-child').textContent = rec ? '녹화 끝내기' : '녹화 시작';
+}
+function fmtDate(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function renderFlows(done) {
+  $('#flow-count').textContent = flows.length;
+  $('#flow-empty').hidden = flows.length > 0;
+  $('#flows').innerHTML = flows.map((fl, i) => {
+    const steps = (fl.steps || []).length;
+    const result = done && done.flow === fl
+      ? `<span class="flow__result">${done.stop ? '멈췄어요' : '재생 끝'} · 화면 ${done.visited}개를 지나 ${done.added}개를 담았어요</span>` : '';
+    return `<li class="flow${play && play.flow === fl ? ' is-playing' : ''}">
+      <input class="flow__name" value="${esc(fl.name)}" data-i="${i}" aria-label="흐름 이름" spellcheck="false">
+      <span class="flow__meta">${steps}단계 · ${fmtDate(fl.createdAt)}${fl.site && fl.site !== state.url ? ' · 다른 사이트에서 녹화' : ''}</span>${result}
+      <div class="flow__btns">
+        <button type="button" class="btn btn--solid btn--accent btn--sm" data-play="${i}" ${play || rec ? 'disabled' : ''}><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>재생하며 담기</button>
+        <button type="button" class="btn btn--text btn--assistive btn--sm btn--icon" data-export="${i}" aria-label="${esc(fl.name)} 내보내기"><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg></button>
+        <button type="button" class="btn btn--text btn--assistive btn--sm btn--icon" data-del="${i}" aria-label="${esc(fl.name)} 지우기" ${play || rec ? 'disabled' : ''}><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+      </div>
+    </li>`;
+  }).join('');
+  $('#flows').querySelectorAll('.flow__name').forEach((inp) => inp.addEventListener('change', () => {
+    flows[+inp.dataset.i].name = inp.value.trim() || flows[+inp.dataset.i].name;
+    saveFlows();
+  }));
+  $('#flows').querySelectorAll('[data-play]').forEach((b) => b.addEventListener('click', () => playFlow(flows[+b.dataset.play])));
+  $('#flows').querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
+    flows.splice(+b.dataset.del, 1);
+    saveFlows();
+    renderFlows();
+  }));
+  $('#flows').querySelectorAll('[data-export]').forEach((b) => b.addEventListener('click', () => {
+    const fl = flows[+b.dataset.export];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(fl, null, 2)], { type: 'application/json' }));
+    a.download = `gdg-flow-${fl.name.replace(/[^\w가-힣.-]+/g, '_')}.json`;
+    document.body.append(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }));
+}
+$('#rec-btn').addEventListener('click', () => (rec ? stopRec() : startRec()));
+$('#flow-status-stop').addEventListener('click', () => {
+  if (rec) stopRec();
+  else if (play) { play.stop = true; renderFlowStatus(); }
+});
+$('#flow-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const fl = JSON.parse(await file.text());
+    if (fl.gdgFlow !== FLOW_VERSION || !Array.isArray(fl.steps)) throw new Error('형식');
+    fl.id = Date.now().toString(36);
+    flows.unshift(fl);
+    saveFlows();
+    renderFlows();
+  } catch (err) {
+    $('#flow-empty').hidden = false;
+    $('#flow-empty').textContent = 'Galaxy Dark Guard 흐름 파일(.json)이 아니에요.';
+  }
+});
+
+/* ── 조작 ── */
+/* 주소칸 — 값은 처음 열 때와 '비교하기'를 누를 때만 바꾼다.
+   load() 는 프록시 재시도 · 다시 불러오기 · 녹화 · 재생에서도 불리므로, 거기서 바꾸면 고치던 주소가 되돌아간다 */
+const urlInput = $('#url');
+function showUrl(url) {
+  urlInput.value = url.startsWith(location.origin + '/demo/') ? '' : url;
+  syncClear();
+}
+function syncClear() { $('#url-clear').hidden = !urlInput.value; }
+$('#url-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  try {
+    const url = normalize(urlInput.value);
+    showUrl(url);
+    urlInput.blur();
+    load(url);
+  } catch (err) { setStatus('주소가 올바르지 않아요'); }
+});
+/* 브라우저 주소창처럼 — 처음 누르면 주소 전체를 골라 바로 고쳐 쓰게 */
+let selectOnUp = false;
+urlInput.addEventListener('mousedown', () => { selectOnUp = document.activeElement !== urlInput; });
+urlInput.addEventListener('mouseup', (e) => {
+  if (!selectOnUp) return;
+  selectOnUp = false;
+  if (urlInput.selectionStart === urlInput.selectionEnd) { e.preventDefault(); urlInput.select(); }
+});
+urlInput.addEventListener('focus', () => { if (!selectOnUp) urlInput.select(); });
+urlInput.addEventListener('input', syncClear);
+urlInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { showUrl(state.url); urlInput.blur(); }   // 고치던 것을 그만두면 지금 주소로
+});
+$('#url-clear').addEventListener('click', () => {
+  urlInput.value = '';
+  syncClear();
+  urlInput.focus();
+});
+$('#reload').addEventListener('click', () => state.url && load(state.url, state.via));
+function pressed(btn, on) {
+  btn.classList.toggle('is-active', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+/* 갤럭시 대응 전 · 비교 · 후 — 다시 불러오지 않는다. 같은 화면에 있는 두 갤럭시 칸의 보이기만 바꾼다 */
+function setView(v) {
+  state.view = v;
+  document.querySelectorAll('[data-view]').forEach((b) => pressed(b, b.dataset.view === v));
+  showGalaxy();
+  renderRisks();
+  setStatus();
+}
+document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+
+/* 보기 옵션 칩 — 위험 표시 · 스크롤 함께 · 조작 함께 */
+document.querySelectorAll('[data-opt]').forEach((b) => b.addEventListener('click', () => {
+  const key = b.dataset.opt;
+  state[key] = !state[key];
+  pressed(b, state[key]);
+  if (key === 'risk') {
+    post(state.frames.gfix, { type: 'gdg:risk', show: state.risk });
+    post(state.frames.graw, { type: 'gdg:risk', show: state.risk });
+  }
+  if (key === 'kept') renderRisks();
+}));
+
+
+
+/* 테마 — 라이트 · 다크(data-theme). 고른 값은 이 브라우저에만 기억한다 */
+function paintThemeButton() {
+  const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const btn = $('#theme');
+  btn.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+  btn.setAttribute('aria-label', dark ? '라이트 모드로 보기' : '다크 모드로 보기');
+}
+$('#theme').addEventListener('click', () => {
+  const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('gdg-theme', next); } catch (e) { /* 저장 못 해도 이번 화면은 바뀐다 */ }
+  paintThemeButton();
+});
+paintThemeButton();
+
+/* 실기기 스크린샷 겹치기 */
+let shotUrl = null;
+$('#shot').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (shotUrl) URL.revokeObjectURL(shotUrl);
+  shotUrl = URL.createObjectURL(file);
+  const img = state.nodes.galaxy.querySelector('.device__overlay');
+  img.src = shotUrl;
+  img.hidden = false;
+  img.style.opacity = $('#overlay-op').value / 100;
+  /* 스크린샷에는 상태 표시줄 · 주소창이 들어 있으니 화면 전체에 겹친다 */
+  img.closest('.device__screen').append(img);
+  $('#overlay-ctl').hidden = false;
+});
+$('#overlay-op').addEventListener('input', (e) => {
+  state.nodes.galaxy.querySelector('.device__overlay').style.opacity = e.target.value / 100;
+});
+$('#overlay-clear').addEventListener('click', () => {
+  const img = state.nodes.galaxy.querySelector('.device__overlay');
+  img.hidden = true; img.removeAttribute('src');
+  $('#overlay-ctl').hidden = true;
+  $('#shot').value = '';
+});
+
+window.addEventListener('resize', fit);
+build();
+/* 시작 화면 예시 — 데모를 대응 전 · 후 두 겹으로 띄우고 손잡이로 나눠 본다.
+   두 칸은 뷰어와 이어지지 않는다(frameOf 가 모르는 창이라 메시지는 무시된다) */
+const example = (() => {
+  const fig = $('#ex'), view = $('#ex-view'), handle = $('#ex-handle');
+  const before = $('#ex-before'), after = $('#ex-after');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  let split = 50, hinted = false, timers = [];
+  function set(v) {
+    split = Math.max(0, Math.min(100, v));
+    view.style.setProperty('--ex-split', split + '%');
+    handle.setAttribute('aria-valuenow', String(Math.round(split)));
+  }
+  function stopHint() {
+    hinted = true;
+    timers.forEach(clearTimeout); timers = [];
+    view.classList.remove('is-anim');
+  }
+  /* 두 화면이 다 뜨면 손잡이를 한 번 좌우로 흔들어 끌 수 있다는 걸 알린다 */
+  function hint() {
+    if (hinted || reduce.matches) return;
+    hinted = true;
+    view.classList.add('is-anim');
+    [30, 70, 50].forEach((v, i) => timers.push(setTimeout(() => set(v), 500 + i * 700)));
+    timers.push(setTimeout(() => view.classList.remove('is-anim'), 500 + 3 * 700));
+  }
+  function fromX(x) {
+    const r = view.getBoundingClientRect();
+    if (r.width) set(((x - r.left) / r.width) * 100);
+  }
+  handle.addEventListener('pointerdown', (e) => {
+    stopHint();
+    handle.setPointerCapture(e.pointerId);
+    fig.classList.add('is-dragging');
+    fromX(e.clientX);
+  });
+  handle.addEventListener('pointermove', (e) => { if (handle.hasPointerCapture(e.pointerId)) fromX(e.clientX); });
+  const end = () => fig.classList.remove('is-dragging');
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+  /* 화면 아무 데나 눌러도 그 자리로 옮긴다(click 이라 세로 스크롤에는 반응하지 않는다) */
+  view.addEventListener('click', (e) => { if (handle.contains(e.target)) return; stopHint(); fromX(e.clientX); });
+  handle.addEventListener('keydown', (e) => {
+    const step = e.shiftKey ? 10 : 5;
+    const v = { ArrowLeft: split - step, ArrowRight: split + step, Home: 0, End: 100 }[e.key];
+    if (v === undefined) return;
+    e.preventDefault();
+    stopHint();
+    set(v);
+  });
+  return {
+    start() {
+      const demo = normalize('');
+      let n = 0;
+      const ready = () => { if (++n === 2) hint(); };
+      before.addEventListener('load', ready, { once: true });
+      after.addEventListener('load', ready, { once: true });
+      before.src = libSrc(demo, 'sim-nofix');
+      after.src = libSrc(demo, 'sim');
+    },
+    stop() {
+      stopHint();
+      for (const f of [before, after]) if (f.getAttribute('src')) f.src = 'about:blank';
+    },
+  };
+})();
+
+function enter(url) {
+  document.body.classList.remove('is-landing');
+  $('#landing').hidden = true;
+  example.stop();
+  showUrl(url);
+  load(url);
+  requestAnimationFrame(fit);
+}
+$('#landing-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const raw = $('#landing-url').value.trim();
+  if (!raw) { $('#landing-url').focus(); return; }
+  try { enter(normalize(raw)); } catch (err) { $('#landing-url').setCustomValidity('주소가 올바르지 않아요'); $('#landing-url').reportValidity(); }
+});
+$('#landing-url').addEventListener('input', (e) => e.target.setCustomValidity(''));
+$('#landing-demo').addEventListener('click', () => enter(normalize('')));
+const start = new URLSearchParams(location.search).get('url');
+if (start) {
+  let first;
+  try { first = normalize(start); } catch (e) { first = normalize(''); }
+  enter(first);
+} else {
+  document.body.classList.add('is-landing');
+  $('#landing').hidden = false;
+  example.start();
+  $('#landing-url').focus();
+}

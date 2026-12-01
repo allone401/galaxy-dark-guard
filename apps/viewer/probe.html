@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>어둡게 보기 검사</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <!-- 강제 다크를 재는 페이지라 라이트로 고정한다 -->
+  <link rel="stylesheet" href="ui.css">
+  <style>
+    :root { color-scheme: light; }
+    body {
+      margin: 0;
+      background: var(--bg-layer-basement);
+      color: var(--fg-neutral-default);
+      font-family: var(--font-family-primary);
+      font-size: var(--font-body1-size); line-height: var(--font-body1-lh); letter-spacing: var(--font-body1-ls);
+      -webkit-font-smoothing: antialiased;
+    }
+    main { max-width: 480px; margin: 0 auto; padding: var(--space-32) var(--space-16) var(--space-48); }
+    h1 {
+      margin: 0 0 var(--space-8);
+      font-size: var(--font-title3-size); line-height: var(--font-title3-lh); letter-spacing: var(--font-title3-ls);
+      font-weight: var(--font-weight-bold);
+    }
+    p { margin: 0; color: var(--fg-neutral-muted); font-size: var(--font-body2-size); line-height: var(--font-body2-lh); }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); margin: var(--space-24) 0; }
+    .cell { display: grid; gap: var(--space-8); text-align: center; font-size: var(--font-label2-size); color: var(--fg-neutral-subtle); }
+    .sw { height: 120px; border-radius: var(--radius-16); }
+    .css { background: #FEE500; }
+    canvas.sw { width: 100%; display: block; }
+    .val { background: var(--bg-layer-default); border-radius: var(--radius-16); padding: var(--space-20); text-align: center; box-shadow: var(--shadow-s); }
+    .val b {
+      display: block;
+      font-size: var(--font-display2-size); line-height: var(--font-display2-lh); letter-spacing: var(--font-display2-ls);
+      font-weight: var(--font-weight-bold); font-variant-numeric: tabular-nums;
+    }
+    .val span { font-size: var(--font-label1-size); color: var(--fg-neutral-subtle); }
+    .val.on b { color: var(--fg-negative-default); }
+    .val.on span { color: var(--fg-negative-default); }
+    dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-6) var(--space-12); margin: var(--space-24) 0 0; font-size: var(--font-label2-size); color: var(--fg-neutral-subtle); }
+    dt { font-weight: var(--font-weight-semibold); color: var(--fg-neutral-default); }
+    dd { margin: 0; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>어둡게 보기 검사</h1>
+    <p>평소에는 두 칸이 똑같아요. 갤럭시 삼성 인터넷에서 <b>어둡게 보기</b>를 켜고 열면 왼쪽만 어두워지고 검사값이 255보다 낮게 나와요 (실기기 179).</p>
+    <div class="pair">
+      <div class="cell"><div class="sw css"></div>CSS로 칠한 #FEE500</div>
+      <div class="cell"><canvas class="sw" id="cv"></canvas>캔버스에 그린 #FEE500</div>
+    </div>
+    <div class="val" id="val"><b>…</b><span id="msg">재는 중</span></div>
+    <dl>
+      <dt>삼성 인터넷</dt><dd id="samsung">-</dd>
+      <dt>prefers-color-scheme</dt><dd id="pcs">-</dd>
+      <dt>브라우저</dt><dd id="ua">-</dd>
+    </dl>
+  </main>
+  <script>
+    const cv = document.getElementById('cv');
+    const r = cv.getBoundingClientRect();
+    cv.width = Math.round(r.width * devicePixelRatio);
+    cv.height = Math.round(r.height * devicePixelRatio);
+    const x = cv.getContext('2d');
+    x.fillStyle = '#FEE500';
+    x.beginPath();
+    x.roundRect(0, 0, cv.width, cv.height, 16 * devicePixelRatio);
+    x.fill();
+
+    /* 흰 SVG 를 캔버스에 그렸다가 다시 읽는다 — 255(흰색)가 아니면 어둡게 보기가 켜진 것 */
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 4;
+      const cx = c.getContext('2d');
+      cx.drawImage(img, 0, 0);
+      const v = cx.getImageData(1, 1, 1, 1).data[0];
+      const box = document.getElementById('val');
+      box.querySelector('b').textContent = v;
+      box.classList.toggle('on', v < 250);
+      document.getElementById('msg').textContent = v < 250 ? '어둡게 보기가 켜져 있어요' : '어둡게 보기가 꺼져 있어요';
+    };
+    img.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><path d="M0 0H4V4H0Z" fill="#fff"/></svg>');
+    const m = /SamsungBrowser\/([\d.]+)/.exec(navigator.userAgent);
+    document.getElementById('samsung').textContent = m ? '예 · ' + m[1] : '아니요';
+    document.getElementById('pcs').textContent = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.getElementById('ua').textContent = navigator.userAgent;
+  </script>
+</body>
+</html>

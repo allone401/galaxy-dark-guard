@@ -1,0 +1,282 @@
+/* 수정 요청 지시서 — 뷰어가 모은 위험 요소를 Claude 가 바로 고칠 수 있는 글로 만든다.
+ * 사람이 읽는 본문 + 기계가 읽는 JSON(```json gdg-report```) 두 부분. 복사 · .md 내려받기 · (2단계) GitHub 이슈 ·
+ * Claude Code 스킬이 모두 이 한 형식을 쓴다 — 형식을 바꾸면 REPORT_VERSION 을 올린다.
+ */
+export const REPORT_VERSION = 1;
+export const RUNTIME_REPO = 'https://github.com/allone401/galaxy-dark-guard';
+const RUNTIME_RAW = 'https://cdn.jsdelivr.net/gh/allone401/galaxy-dark-guard@main/packages/runtime';
+
+export const STACKS = {
+  vanilla: '바닐라 HTML · CSS · JS',
+  react: 'React / Next.js',
+  vue: 'Vue / Nuxt',
+  other: '기타'
+};
+
+/* 저장소 칸 글 → GitHub owner · repo · 폴더. "my-org/my-app · web/", "https://github.com/a/b/tree/main/web" 등 */
+export function parseRepo(text) {
+  let t = String(text || '').trim();
+  if (!t) return null;
+  t = t.replace(/^https?:\/\/(www\.)?github\.com\//i, '').replace(/\.git$/i, '');
+  const [head, ...rest] = t.split(/\s*[·|,]\s*|\s+/).filter(Boolean);
+  const parts = (head || '').split('/').filter(Boolean);
+  if (parts.length < 2 || !/^[\w.-]+$/.test(parts[0]) || !/^[\w.-]+$/.test(parts[1])) return null;
+  let path = parts.slice(2).join('/');
+  path = path.replace(/^(tree|blob)\/[^/]+\/?/, '');   // GitHub 주소의 브랜치 부분
+  if (!path && rest.length) path = rest.join('/');
+  path = path.replace(/^\/+|\/+$/g, '');
+  return { owner: parts[0], repo: parts[1], path };
+}
+
+/* package.json → 스택. 저장소를 읽을 수 있을 때 사이트에서 알아낸 것보다 정확하다 */
+export function stackFromPackage(pkg) {
+  const deps = { ...(pkg && pkg.dependencies), ...(pkg && pkg.devDependencies) };
+  const v = (k) => (deps[k] ? ` ${String(deps[k]).replace(/^[\^~]/, '')}` : '');
+  if (deps.next) return { id: 'react', name: 'Next.js (React)', why: `package.json 의 next${v('next')}` };
+  if (deps['@remix-run/react']) return { id: 'react', name: 'Remix (React)', why: 'package.json 의 @remix-run/react' };
+  if (deps.react) return { id: 'react', name: 'React', why: `package.json 의 react${v('react')}` };
+  if (deps.nuxt) return { id: 'vue', name: 'Nuxt (Vue)', why: `package.json 의 nuxt${v('nuxt')}` };
+  if (deps.vue) return { id: 'vue', name: 'Vue', why: `package.json 의 vue${v('vue')}` };
+  if (deps.svelte || deps['@sveltejs/kit']) return { id: 'other', name: 'Svelte', why: 'package.json 의 svelte' };
+  if (deps['@angular/core']) return { id: 'other', name: 'Angular', why: 'package.json 의 @angular/core' };
+  return { id: 'vanilla', name: '바닐라 HTML · CSS · JS', why: 'package.json 에 화면 틀(프레임워크)이 없어요' };
+}
+
+const STACK_SOURCE = { site: '사이트에서 자동으로 알아냄', repo: '저장소에서 자동으로 알아냄', manual: '직접 고름' };
+
+/* 수정 목록에 담긴 길 — 범위를 밝힐 때 쓴다 */
+export function sourceLabel(src) {
+  if (src === 'manual') return '직접 담음';
+  if (src === 'scan') return '전체 검사';
+  if (typeof src === 'string' && src.startsWith('flow:')) return `흐름 · ${src.slice(5)}`;
+  return String(src || '');
+}
+/* 지시서의 "범위" 한 줄 — 어떤 길로 모은 화면들인지 */
+export function scopeLine(screens) {
+  const all = new Set();
+  for (const s of screens) for (const src of s.sources || []) all.add(src);
+  const parts = [];
+  if (all.has('scan')) parts.push('앱이 미리 만들어 둔 모든 화면(숨은 화면까지 전체 검사)');
+  const flows = [...all].filter((x) => String(x).startsWith('flow:')).map((x) => `'${String(x).slice(5)}'`);
+  if (flows.length) parts.push(`녹화한 흐름 ${flows.join(' · ')}을 재생하며 지나간 화면`);
+  if (all.has('manual')) parts.push('직접 담은 화면');
+  return parts.length ? parts.join(' + ') : '직접 담은 화면';
+}
+
+const KIND_TITLE = {
+  surface: '밝은 면이 눌려요',
+  text: '연한 색 글자가 눌려요',
+  gradient: '그라데이션이 눌려요',
+  'clip-text': '그림 글자가 지워져요',
+  line: '테두리 색이 바뀌어요',
+  shadow: '그림자 · 막이 회청색이 돼요',
+  image: '밝은 그림이 눌려요',
+  'image-unknown': '그림 밝기를 읽지 못했어요(밝으면 눌려요)',
+  svg: 'SVG 칠이 눌려요'
+};
+
+function hexRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+/* 연한 글자 → 같은 밝기의 흰색 + 투명도. 실기기에서 맞춘 값과 같은 셈: #D7D7D7 → 0.84 · #AAAAAA → 0.67(실기기 0.66) */
+export function whiteAlphaFor(hex) {
+  const c = hexRgb(hex);
+  if (!c) return null;
+  const luma = (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255;
+  return Math.round(luma * 100) / 100;
+}
+const isColor = (v) => /^#[0-9a-f]{6}$/i.test(v || '') || /^rgba?\(/i.test(v || '');
+const short = (s, n = 60) => (String(s || '').length > n ? String(s).slice(0, n) + '…' : String(s || ''));
+const code = (s) => '`' + String(s).replace(/`/g, 'ˋ') + '`';
+
+/* 종류별 고치는 법 — 원래 값을 넣은 구체적인 코드로 */
+export function fixFor(item) {
+  const sel = item.sel || 'SELECTOR';
+  const orig = item.orig || '';
+  switch (item.kind) {
+    case 'surface':
+      return isColor(orig)
+        ? `요소에 ${code('data-gdg="face"')} · CSS ${code(`.is-samsung ${sel} { --face: ${orig}; }`)} — 밑에 캔버스를 깔아 원래 색으로 칠해요`
+        : `요소에 ${code('data-gdg="face"')} · CSS ${code(`.is-samsung ${sel} { --face: <원래 배경 대표색>; }`)} — 배경을 그림(${short(orig, 40) || 'url'})으로 칠했으니 시안의 단색을 넣어요`;
+    case 'text': {
+      const a = whiteAlphaFor(orig);
+      const tokenFix = a != null ? `${code(`rgba(255, 255, 255, ${a})`)}` : '같은 밝기의 흰색 + 투명도';
+      return `색을 토큰으로 쓰고 ${code('html.is-samsung')}에서 그 토큰을 ${tokenFix}로 덮어써요(원래 ${orig || '연한 색'}). 정확한 색이 꼭 필요하면 ${code('data-gdg="tint"')} + ${code(`--tint: ${orig || '<원래 색>'}`)}`;
+    }
+    case 'gradient':
+      return `단색 면이면 ${code('data-gdg="face"')} + ${code('--face')}, 그림이면 단색 + 투명도 마스크로 바꾼 사본을 ${code('.is-samsung')}에서만 써요`;
+    case 'clip-text':
+      return `${code(`.is-samsung ${sel} { background: none; color: #fff; -webkit-mask-image: linear-gradient(180deg, #000, rgba(0,0,0,.72)); }`)} — 흰 글자 + 마스크는 눌리지 않아요(연한 단색 글자는 눌려요)`;
+    case 'line':
+      return `테두리는 ${code('transparent')}로 두고 ${code('class="gdg-ring"')} + ${code(`--ring: ${orig || '#fff'}; --ring-c: ${orig || '#fff'}`)} — 글자(█)로 칠한 1px 고리`;
+    case 'shadow': {
+      /* 그림자 색이 밝으면 빛(glow), 어두우면 막 — 고치는 법이 다르다 */
+      const m = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(orig);
+      const light = m ? (0.299 * m[1] + 0.587 * m[2] + 0.114 * m[3]) / 255 > 0.5 : false;
+      return light
+        ? `밝은 빛 그림자는 어둡게 눌려 탁해져요. ${code(`.is-samsung ${sel} { box-shadow: none; }`)}로 빛을 빼거나, 꼭 필요하면 빛을 그림(PNG)으로 만들어 ${code('data-gdg="logo"')}로 그려요`
+        : `어두운 막이면 막 요소에 ${code('data-gdg="dim"')} + 구멍 자리에 ${code('data-gdg-hole')}, ${code(`.is-samsung ${sel} { box-shadow: none; }`)} — 큰 어두운 그림자는 밝은 회청색으로 바뀌어요`;
+    }
+    case 'image':
+      return `${code('<img>')}에 ${code('data-gdg="logo"')} — 같은 그림을 그린 캔버스로 바꿔 끼워요. 흰 단색 아이콘이면 ${code('data-gdg="icon"')}${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
+    case 'image-unknown':
+      return `그림이 밝으면 ${code('data-gdg="logo"')}, 어두우면 그대로 둬요${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
+    case 'svg':
+      return `인라인 SVG 는 ${code('<img>')}로 빼서 ${code('data-gdg="logo"')}, 그라데이션 SVG 면 단색 + 투명도 마스크 사본으로`;
+    default:
+      return '요소를 확인해 주세요';
+  }
+}
+
+function stackNote(stack) {
+  if (stack === 'react') return '- React / Next.js: 두 파일을 `public/`에 두고 `index.html`(Next 는 `_document` · `app/layout`)의 `<head>` 맨 위에 넣어요. JSX 요소에 `data-gdg` 속성을 그대로 달면 돼요 — 나중에 그려지는 요소도 런타임이 알아서 잡아요.';
+  if (stack === 'vue') return '- Vue / Nuxt: 두 파일을 `public/`에 두고 `index.html`(Nuxt 는 `app.head`)의 `<head>` 맨 위에 넣어요. 템플릿 요소에 `data-gdg` 속성을 달면 돼요.';
+  if (stack === 'other') return '- 프레임워크에 맞게 `<head>` 맨 위에서 두 파일을 읽게 해 주세요. 요소에는 `data-gdg` 속성을 달아요.';
+  return '- 바닐라: `index.html`의 `<head>` 맨 위에 넣어요.';
+}
+
+/**
+ * @param {object} r
+ * @param {string} r.site            비교한 사이트 주소
+ * @param {string} [r.viewer]        이 사이트를 연 뷰어 주소(확인용)
+ * @param {boolean} [r.hasRuntime]   사이트에 Galaxy Dark Guard 런타임이 이미 붙어 있나
+ * @param {{name?:string, repo?:string, stack?:string, note?:string}} [r.project]
+ * @param {{heading:string, href:string, items:object[]}[]} r.screens
+ * @param {string} [r.createdAt]
+ * @param {string} [r.calibration]
+ */
+export function buildFixPrompt(r) {
+  const project = r.project || {};
+  const stack = STACKS[project.stack] ? project.stack : 'vanilla';
+  const screens = (r.screens || []).filter((s) => s.items && s.items.length);
+  const total = screens.reduce((n, s) => n + s.items.length, 0);
+  const L = [];
+
+  L.push('# 갤럭시 어둡게 보기 대응 요청');
+  L.push('');
+  const nScreens = screens.filter((s) => !s.common).length;
+  const common = screens.find((s) => s.common);
+  L.push(`삼성 인터넷 '어둡게 보기'(강제 다크)에서 아래 ${nScreens}개 화면${common ? ` · 공통 요소 ${common.items.length}개` : ''} · 모두 ${total}개 요소가 어둡게 눌려 보여요. 고쳐 주세요.`);
+  L.push('');
+  L.push('## 배경');
+  L.push("- 어둡게 보기는 페이지에 '라이트'라고 답해서 CSS(`prefers-color-scheme`)로는 알 수 없어요. 크롬 강제 다크로도 재현되지 않아요.");
+  L.push('- 밝은 CSS 색 · 그라데이션 · SVG · `<img>` · 연한 색 글자는 눌리고, **캔버스에 그린 것 · 흰 글자 · 흰색+투명도 글자 · 마스크만 원래 색으로 남아요**(Galaxy S26 FE · 삼성 인터넷 29 실기기).');
+  L.push(`- 그래서 [Galaxy Dark Guard](${RUNTIME_REPO}) 런타임으로 삼성 인터넷에서만 꼭 밝아야 하는 면을 캔버스로 한 번 더 칠해요. 다른 브라우저 화면은 바뀌지 않아요.`);
+  L.push('');
+  L.push('## 대상');
+  L.push(`- 사이트: ${r.site}`);
+  if (project.name) L.push(`- 프로젝트: ${project.name}`);
+  if (project.repo) L.push(`- 저장소 · 폴더: ${project.repo}`);
+  const stackName = project.stackName || STACKS[stack];
+  const stackFrom = project.stackSource ? ` — ${STACK_SOURCE[project.stackSource] || project.stackSource}${project.stackWhy ? ` · 근거: ${project.stackWhy}` : ''}` : '';
+  L.push(`- 스택: ${stackName}${stackFrom}${project.stackSource && project.stackSource !== 'manual' ? '. 프로젝트를 보고 다르면 실제에 맞춰 주세요' : ''}`);
+  L.push(`- 범위: ${scopeLine(screens)} — 여기 없는 화면은 검사하지 않았어요`);
+  if (r.viewer) L.push(`- 비교 뷰어: ${r.viewer}`);
+  if (project.note) L.push(`- 메모: ${project.note}`);
+  L.push('');
+  L.push('## 1. 런타임 붙이기');
+  L.push('먼저 프로젝트에 **자체 삼성 인터넷 대응**(`is-samsung` 클래스, 캔버스로 다시 칠하는 코드 등)이 이미 있는지 찾아 보세요. 있으면 런타임을 새로 넣지 말고 그 방식에 아래 요소를 더해요.');
+  L.push('');
+  if (r.hasRuntime) {
+    L.push('이 사이트에는 런타임이 이미 붙어 있어요. 이 단계는 건너뛰어요.');
+  } else {
+    L.push(`[gdg.js](${RUNTIME_RAW}/gdg.js) · [gdg.css](${RUNTIME_RAW}/gdg.css)를 프로젝트에 **파일로 복사**해 넣고(운영에서 CDN 을 직접 부르지 않아요), \`<head>\` 맨 위에 **defer 없이** 넣어요.`);
+    L.push('');
+    L.push('```html');
+    L.push('<link rel="stylesheet" href="gdg.css">');
+    L.push('<script src="gdg.js"></script>');
+    L.push('```');
+    L.push(stackNote(stack));
+  }
+  L.push('');
+  L.push('## 2. 요소 고치기');
+  let n = 0;
+  screens.forEach((s) => {
+    L.push('');
+    if (s.common) {
+      L.push(`### 공통 요소 — 여러 화면에 함께 쓰여요`);
+      L.push('컴포넌트(또는 공통 CSS)에서 한 번 고치면 모든 화면에 적용돼요.');
+    } else {
+      n += 1;
+      L.push(`### 화면 ${n} — ${s.heading || '(제목 없음)'}`);
+      L.push(s.where ? `위치: ${code(s.where)}${s.href ? ` · 주소: ${s.href}` : ''}` : `주소: ${s.href}`);
+    }
+    L.push('');
+    s.items.forEach((it, i) => {
+      const text = it.text ? ` “${short(it.text, 30)}”` : '';
+      const used = Array.isArray(it.screens) && it.screens.length ? ` · ${it.screens.length}개 화면(${it.screens.slice(0, 4).join(', ')}${it.screens.length > 4 ? ' 외' : ''})` : '';
+      L.push(`${i + 1}. ${code(it.sel || it.label)}${text} — ${KIND_TITLE[it.kind] || it.kind}${it.orig && isColor(it.orig) ? ` (원래 ${it.orig})` : ''}${used}`);
+      L.push(`   - ${fixFor(it)}`);
+    });
+  });
+  L.push('');
+  L.push('## 3. 규칙');
+  L.push('- 바꾸는 규칙은 모두 `.is-samsung` 아래에만 둬요. 아이폰 · 크롬 화면은 그대로여야 해요.');
+  L.push('- `--face` · `--tint` 에는 시안의 **원래 색**을 그대로 넣어요(위에 적힌 값).');
+  L.push('- 선택자는 찾기 쉽게 적은 이름이라 실제 코드와 다를 수 있어요. 못 찾으면 글자로 찾고, 그래도 없으면 건너뛰고 알려 주세요.');
+  L.push('- 같은 컴포넌트가 여러 화면에 있으면 컴포넌트 쪽에서 한 번에 고쳐요.');
+  L.push('');
+  L.push('## 4. 확인');
+  L.push(`- 비교 뷰어${r.viewer ? `(${r.viewer})` : ''}에서 '대응 후' · '비교'로 열어 위 요소가 위험 목록에서 빠지고 '지킨 요소'에 들어오는지 봐요.`);
+  L.push('- 마무리 전에 삼성 리모트 테스트 랩에서 실기기(어둡게 보기 켬)로 한 번 봐요.');
+  L.push('- 끝나면 바꾼 파일과, 고치지 못하고 건너뛴 요소를 알려 주세요.');
+  L.push('');
+  L.push('<details><summary>기계용 리포트 (Galaxy Dark Guard)</summary>');
+  L.push('');
+  L.push('```json gdg-report');
+  L.push(JSON.stringify({
+    gdgReport: REPORT_VERSION,
+    createdAt: r.createdAt || new Date().toISOString(),
+    calibration: r.calibration || '',
+    site: r.site,
+    viewer: r.viewer || '',
+    hasRuntime: !!r.hasRuntime,
+    project: { name: project.name || '', repo: project.repo || '', stack, stackName: project.stackName || STACKS[stack], stackSource: project.stackSource || '', stackWhy: project.stackWhy || '', note: project.note || '' },
+    screens: screens.map((s) => ({
+      heading: s.heading || '',
+      href: s.href || '',
+      where: s.where || '',
+      common: !!s.common,
+      sources: s.sources || [],
+      items: s.items.map((it) => ({ kind: it.kind, sel: it.sel || '', text: it.text || '', orig: it.orig || '', path: it.path || '', ...(it.screens ? { screens: it.screens } : {}) }))
+    }))
+  }, null, 2));
+  L.push('```');
+  L.push('');
+  L.push('</details>');
+  return L.join('\n') + '\n';
+}
+
+/* 지시서에서 기계용 리포트만 다시 읽는다 — 스킬 · 이슈 쪽에서 쓴다 */
+export function parseFixReport(md) {
+  const m = /```json gdg-report\n([\s\S]*?)\n```/.exec(md || '');
+  return m ? JSON.parse(m[1]) : null;
+}
+
+/* 여러 화면에 똑같이 나오는 요소(선택자 · 종류 · 원래 값이 같음)를 "공통 요소"로 뽑는다 */
+export function groupCommon(screens, min = 2) {
+  const keyOf = (it) => `${it.sel}|${it.kind}|${it.orig}`;
+  const where = new Map();
+  for (const s of screens) {
+    const seen = new Set();
+    for (const it of s.items) {
+      const k = keyOf(it);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      if (!where.has(k)) where.set(k, { item: it, screens: [] });
+      where.get(k).screens.push(s.heading || s.key || '');
+    }
+  }
+  const shared = [...where.entries()].filter(([, v]) => v.screens.length >= min);
+  const sharedKeys = new Set(shared.map(([k]) => k));
+  const out = screens
+    .map((s) => ({ ...s, items: s.items.filter((it) => !sharedKeys.has(keyOf(it))) }))
+    .filter((s) => s.items.length);
+  if (shared.length) {
+    out.unshift({ key: 'common', common: true, heading: '공통 요소', href: '', where: '', items: shared.map(([, v]) => ({ ...v.item, screens: v.screens })) });
+  }
+  return out;
+}

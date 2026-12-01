@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Nightfall Pass — Galaxy Dark Guard 데모</title>
+  <!-- Galaxy Dark Guard — head 맨 위에, defer 없이 -->
+  <link rel="stylesheet" href="/lib/gdg.css">
+  <script src="/lib/gdg.js"></script>
+  <style>
+    :root {
+      --bg: #0A1020;
+      --surface: #141C31;
+      --gray-100: #D7D7D7;
+      --gray-200: #A9AEB8;
+      --ice-100: #C5DAF3;
+      --line: #26304A;
+      color-scheme: dark;
+    }
+    /* 연한 회색 글자 — 삼성 인터넷에서는 같은 밝기의 흰색 + 투명도로(흰 글자와 투명도는 눌리지 않는다) */
+    html.is-samsung { --gray-100: rgba(255, 255, 255, 0.84); --gray-200: rgba(255, 255, 255, 0.66); }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: var(--bg); color: #fff; }
+    body { font: 15px/1.5 "Pretendard", -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; min-height: 100dvh; }
+    .app { max-width: 430px; margin: 0 auto; padding: 28px 20px 40px; display: flex; flex-direction: column; gap: 22px; }
+
+    .hero { display: block; width: 200px; height: auto; margin: 8px auto 0; }
+    .title {
+      margin: 0; text-align: center; font-size: 34px; line-height: 1.15; letter-spacing: -0.02em; font-weight: 800;
+      background: linear-gradient(180deg, #FFF6D8 0%, #E8C26A 100%);
+      -webkit-background-clip: text; background-clip: text; color: transparent;
+    }
+    /* 그림을 클립한 글자는 어둡게 보기에서 칠이 지워진다. 연한 금색 단색도 눌린다 — 삼성 인터넷에서만
+       흰 글자 + 투명도 마스크로(흰 글자와 마스크는 눌리지 않는다) */
+    .is-samsung .title {
+      background: none; color: #fff;
+      -webkit-mask-image: linear-gradient(180deg, #000 30%, rgba(0, 0, 0, 0.72));
+      mask-image: linear-gradient(180deg, #000 30%, rgba(0, 0, 0, 0.72));
+    }
+    .lead { margin: -10px 0 0; text-align: center; color: var(--gray-100); }
+
+    .card { background: var(--surface); border-radius: 18px; padding: 18px; display: grid; gap: 12px; }
+    .card h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--gray-200); letter-spacing: 0.02em; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .nick { font-style: normal; font-weight: 600; color: var(--ice-100); }
+
+    .btn { appearance: none; border: 0; width: 100%; height: 54px; border-radius: 14px; font: inherit; font-weight: 700; font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px; }
+    .btn-cta { background: #E8ECFF; color: #0A1020; --face: #E8ECFF; }
+    .btn-kakao { background: #FEE500; color: #191600; --face: #FEE500; }
+    .btn-google { background: #FFFFFF; color: #1F1F1F; --face: #FFFFFF; }
+    .btn-naver { background: #03C75A; color: #fff; --face: #03C75A; }
+    .btn-ghost { background: transparent; color: #fff; --ring: #FFFFFF; --ring-c: #FFFFFF; }
+    .badge { width: 20px; height: 20px; border-radius: 6px; display: inline-grid; place-items: center; text-align: center; font-size: 12px; font-weight: 900; }
+    .btn-kakao .badge { background: #191600; color: #FEE500; }
+    .btn-google .badge { background: #EEF1F6; color: #4285F4; --face: #EEF1F6; }
+    .btn-naver .badge { background: #fff; color: #03C75A; --face: #FFFFFF; }
+
+    .toggle { width: 52px; height: 30px; border-radius: 15px; background: #3A4660; position: relative; border: 0; padding: 0; cursor: pointer; }
+    .toggle[aria-checked="true"] { background: #94B7D6; --face: #94B7D6; }
+    .toggle__knob { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; --face: #FFFFFF; transition: left .2s; }
+    .toggle[aria-checked="true"] .toggle__knob { left: 25px; }
+
+    .help { background: none; border: 0; color: var(--gray-100); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; justify-self: center; }
+
+    .coach { position: fixed; inset: 0; z-index: 10; }
+    .coach[hidden] { display: none; }
+    .coach__spot { position: absolute; border-radius: 16px; box-shadow: 0 0 0 9999px rgba(0, 5, 23, 0.8); }
+    /* 큰 그림자 막은 어둡게 보기에서 밝은 회청색이 된다 — 삼성 인터넷에서는 캔버스 막(data-gdg="dim")이 맡는다 */
+    .is-samsung .coach__spot { box-shadow: none; }
+    .coach__card { position: absolute; left: 20px; right: 20px; background: #FFFFFF; color: #0A1020; border-radius: 16px; padding: 16px; --face: #FFFFFF; z-index: 1; }
+    .coach__card p { margin: 0 0 12px; }
+    .coach__next { height: 40px; border-radius: 10px; background: #0A1020; color: #fff; border: 0; font: inherit; font-weight: 700; width: 100%; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <img class="hero" src="hero.svg" alt="밤하늘의 달" data-gdg="logo">
+    <h1 class="title">Nightfall Pass</h1>
+    <p class="lead">밤의 전시를 위한 입장권이에요. 로그인하고 티켓을 확인하세요.</p>
+
+    <button class="btn btn-cta" id="cta" data-gdg="face">티켓 확인하기</button>
+
+    <div class="card">
+      <h2>간편 로그인</h2>
+      <button class="btn btn-kakao" data-gdg="face"><span class="badge" data-gdg="tint">K</span>카카오로 시작하기</button>
+      <button class="btn btn-google" data-gdg="face"><span class="badge" data-gdg="face">G</span>Google로 시작하기</button>
+      <button class="btn btn-naver" data-gdg="face"><span class="badge" data-gdg="face">N</span>네이버로 시작하기</button>
+      <button class="btn btn-ghost gdg-ring">둘러보기</button>
+    </div>
+
+    <div class="card">
+      <h2>내 정보</h2>
+      <div class="row"><span>현재 닉네임</span><em class="nick" data-gdg="tint">별헤는밤</em></div>
+      <div class="row">
+        <span>공연 알림 받기</span>
+        <button class="toggle" role="switch" aria-checked="true" aria-label="공연 알림" data-gdg="face" id="toggle"><span class="toggle__knob" data-gdg="face"></span></button>
+      </div>
+    </div>
+
+    <button class="help" id="help">처음이신가요? 도움말 보기</button>
+  </main>
+
+  <div class="coach" id="coach" hidden data-gdg="dim" style="--dim:#000517;--dim-alpha:.8">
+    <div class="coach__spot" data-gdg-hole></div>
+    <div class="coach__card" data-gdg="face">
+      <p><b>티켓 확인하기</b>를 누르면 입장 QR이 열려요.</p>
+      <button class="coach__next" id="coach-close">알겠어요</button>
+    </div>
+  </div>
+
+  <script>
+    const toggle = document.getElementById('toggle');
+    toggle.addEventListener('click', () => toggle.setAttribute('aria-checked', toggle.getAttribute('aria-checked') === 'true' ? 'false' : 'true'));
+    const coach = document.getElementById('coach');
+    const spot = coach.querySelector('.coach__spot');
+    const card = coach.querySelector('.coach__card');
+    function place() {
+      const r = document.getElementById('cta').getBoundingClientRect();
+      Object.assign(spot.style, { left: r.left - 6 + 'px', top: r.top - 6 + 'px', width: r.width + 12 + 'px', height: r.height + 12 + 'px' });
+      card.style.top = r.bottom + 18 + 'px';
+    }
+    document.getElementById('help').addEventListener('click', () => { coach.hidden = false; place(); });
+    document.getElementById('coach-close').addEventListener('click', () => { coach.hidden = true; });
+    addEventListener('resize', () => { if (!coach.hidden) place(); });
+  </script>
+</body>
+</html>

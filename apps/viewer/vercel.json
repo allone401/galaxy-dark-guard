@@ -1,0 +1,5 @@
+{
+  "buildCommand": "cd ../.. && node scripts/build-viewer.mjs",
+  "outputDirectory": ".",
+  "functions": { "api/proxy.js": { "includeFiles": "lib/**" } }
+}

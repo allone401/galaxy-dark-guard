@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Galaxy Dark Guard</title>
+  <meta name="description" content="삼성 인터넷 '어둡게 보기'에서 우리 화면이 어떻게 보이는지 시안 · 아이폰 · 갤럭시를 나란히 비교해요.">
+  <script>
+    /* 테마 — 저장한 값, 없으면 시스템 설정. 첫 화면부터 맞게 head 에서 정한다 */
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('gdg-theme'); } catch (e) { /* 저장소를 못 쓰면 시스템 설정 */ }
+      if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+  <!-- 아이콘 — 24 격자 · 1.75 선 · currentColor -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4l-1.1 1.1M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.1-1.1" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4.5M7.5 9 12 4.5 16.5 9M4.5 15v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M12 11v6" stroke="var(--fg-neutral-inverted)" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="7.5" r="1.25" fill="var(--fg-neutral-inverted)"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5" fill="none" stroke="currentColor" stroke-width="1.75"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4.5v11M7.5 11 12 15.5 16.5 11M4.5 15v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9L12 3.5ZM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" fill="currentColor"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4.5 8V6A1.5 1.5 0 0 1 6 4.5h2M16 4.5h2A1.5 1.5 0 0 1 19.5 6v2M19.5 16v2a1.5 1.5 0 0 1-1.5 1.5h-2M8 19.5H6A1.5 1.5 0 0 1 4.5 18v-2M4.5 12h15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.75"/><path d="M9.6 9.4a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><circle cx="12" cy="17" r="1.1" fill="currentColor"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.4-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5Z" fill="currentColor"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1V7M6.5 7l.8 11.6a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 4.5h6v6M19.5 4.5 11 13M18 14v4.5A1.5 1.5 0 0 1 16.5 20h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </svg>
+
+  <!-- 시작 — 주소만 -->
+  <section class="landing" id="landing" aria-label="시작" hidden>
+    <div class="landing__in">
+      <!-- 예시 — 데모 화면을 대응 전 · 후 두 겹으로 띄우고 손잡이로 나눠 본다 -->
+      <figure class="ex" id="ex" aria-label="예시: 갤럭시 어둡게 보기에서 대응 전과 대응 후">
+        <div class="ex__view" id="ex-view">
+          <iframe class="ex__frame" id="ex-before" title="예시 · 대응 전" tabindex="-1" aria-hidden="true"></iframe>
+          <iframe class="ex__frame ex__frame--after" id="ex-after" title="예시 · 대응 후" tabindex="-1" aria-hidden="true"></iframe>
+          <span class="cmp__tag cmp__tag--l">대응 전</span>
+          <span class="cmp__tag cmp__tag--r">대응 후</span>
+          <div class="ex__handle" id="ex-handle" role="slider" tabindex="0" aria-label="예시 비교 위치 — 왼쪽 대응 전 · 오른쪽 대응 후" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50">
+            <span class="cmp__line"></span>
+            <span class="cmp__knob"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M15 7l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          </div>
+        </div>
+      </figure>
+      <span class="landing__mark" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="var(--brand-navy)"/><path d="M21.5 19.6A7.5 7.5 0 1 1 12.4 10.5a6 6 0 0 0 9.1 9.1Z" fill="#fff"/><circle cx="22" cy="10" r="2.5" fill="var(--color-blue-60)"/></svg></span>
+      <h1 class="landing__title">Galaxy Dark Guard</h1>
+      <p class="landing__lead">삼성 인터넷 '어둡게 보기'에서 우리 화면이 어떻게 보이는지 확인해요</p>
+      <form class="landing__form" id="landing-form">
+        <label class="sr" for="landing-url">비교할 주소</label>
+        <div class="field field--lg">
+          <svg class="field__icon" aria-hidden="true"><use href="#i-link"/></svg>
+          <input id="landing-url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://우리-서비스.com">
+        </div>
+        <button type="submit" class="btn btn--solid btn--accent btn--lg">비교하기</button>
+      </form>
+      <button type="button" class="link-btn" id="landing-demo">데모로 먼저 보기</button>
+    </div>
+  </section>
+
+  <header class="appbar">
+    <a class="brand" href="./" aria-label="Galaxy Dark Guard 처음으로">
+      <span class="brand__mark" aria-hidden="true"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="var(--brand-navy)"/><path d="M21.5 19.6A7.5 7.5 0 1 1 12.4 10.5a6 6 0 0 0 9.1 9.1Z" fill="#fff"/><circle cx="22" cy="10" r="2.5" fill="var(--color-blue-60)"/></svg></span>
+      <span class="brand__text"><b>Galaxy Dark Guard</b></span>
+    </a>
+    <form class="urlbar" id="url-form">
+      <label class="sr" for="url">비교할 주소</label>
+      <div class="field">
+        <svg class="field__icon" aria-hidden="true"><use href="#i-link"/></svg>
+        <input id="url" name="url" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://우리-서비스.com">
+        <button type="button" class="field__clear" id="url-clear" aria-label="주소 지우기" hidden>
+          <svg aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <button type="submit" class="btn btn--solid btn--accent btn--md">비교하기</button>
+    </form>
+    <button class="btn btn--outline btn--assistive btn--md btn--icon theme-btn" id="theme" type="button" aria-label="다크 모드로 보기">
+      <svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>
+    </button>
+  </header>
+
+  <div class="toolbar" role="toolbar" aria-label="비교 설정">
+    <div class="seg" role="group" aria-labelledby="seg-label">
+      <span class="toolbar__label" id="seg-label">대응 코드</span>
+      <div class="seg__track">
+        <button type="button" class="chip" data-view="before" aria-pressed="false" title="대응 코드를 끈 갤럭시">대응 전</button>
+        <button type="button" class="chip is-active" data-view="compare" aria-pressed="true" title="왼쪽 대응 전 · 오른쪽 대응 후">비교</button>
+        <button type="button" class="chip" data-view="after" aria-pressed="false" title="대응 코드를 켠 갤럭시">대응 후</button>
+      </div>
+    </div>
+    <div class="toolbar__end">
+      <div class="status" id="status" role="status" aria-live="polite"></div>
+      <button class="btn btn--text btn--assistive btn--sm btn--icon" id="reload" type="button" aria-label="다시 불러오기" title="다시 불러오기">
+        <svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <section class="stage-area" aria-label="기기 비교">
+      <div class="stage-bar">
+        <div class="opts" role="group" aria-label="비교 옵션">
+          <button type="button" class="chip opt is-active" data-opt="risk" aria-pressed="true"><svg class="opt__check" aria-hidden="true"><use href="#i-check"/></svg>위험 표시</button>
+          <button type="button" class="chip opt is-active" data-opt="kept" aria-pressed="true"><svg class="opt__check" aria-hidden="true"><use href="#i-check"/></svg>바뀐 곳 표시</button>
+          <button type="button" class="chip opt is-active" data-opt="syncScroll" aria-pressed="true"><svg class="opt__check" aria-hidden="true"><use href="#i-check"/></svg>스크롤 함께</button>
+          <button type="button" class="chip opt is-active" data-opt="syncClick" aria-pressed="true"><svg class="opt__check" aria-hidden="true"><use href="#i-check"/></svg>조작 함께</button>
+        </div>
+        <div class="flow-status" id="flow-status" role="status" aria-live="polite" hidden>
+          <span class="flow-status__dot"></span><span class="flow-status__text" id="flow-status-text"></span>
+          <button type="button" class="btn btn--solid btn--primary btn--sm" id="flow-status-stop">
+            <svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>끝내기</span>
+          </button>
+        </div>
+      </div>
+      <div class="stage" id="stage"></div>
+      <div class="play-veil" id="play-veil" hidden></div>
+    </section>
+
+    <aside class="inspector" aria-label="결과">
+      <div class="stats" id="summary"></div>
+
+      <!-- 검사 내역 — 한 번에 다 보이지 않게 접어 둔다 -->
+      <div class="accs">
+        <details class="acc" id="acc-risk">
+          <summary><span class="acc__title">위험 요소</span><span class="tab-count" id="risk-count">0</span><svg class="acc__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div class="acc__body">
+            <ol class="risks" id="risks"></ol>
+            <p class="empty" id="risk-empty"></p>
+          </div>
+        </details>
+
+        <details class="acc" id="acc-kept">
+          <summary><span class="acc__title">지킨 요소</span><span class="tab-count tab-count--ok" id="kept-count">0</span><svg class="acc__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div class="acc__body">
+            <ol class="risks" id="kept"></ol>
+            <p class="empty" id="kept-empty"></p>
+          </div>
+        </details>
+
+        <details class="acc" id="acc-flow">
+          <summary><span class="acc__title">흐름 녹화 · 재생</span><span class="tab-count" id="flow-count">0</span><svg class="acc__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div class="acc__body">
+            <div class="flow-actions">
+              <button type="button" class="btn btn--outline btn--secondary btn--md" id="rec-btn" disabled>
+                <span class="rec-dot" aria-hidden="true"></span><span>녹화 시작</span>
+              </button>
+              <label class="upload">
+                <input type="file" id="flow-file" accept="application/json,.json">
+                <span class="btn btn--text btn--assistive btn--sm">파일 불러오기</span>
+              </label>
+            </div>
+            <ol class="flows" id="flows"></ol>
+            <p class="empty" id="flow-empty">녹화한 흐름이 없어요</p>
+          </div>
+        </details>
+
+        <details class="acc" id="acc-device">
+          <summary><span class="acc__title">실기기 확인</span><svg class="acc__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div class="acc__body">
+            <ol class="steps">
+              <li><a href="https://developer.samsung.com/remote-test-lab" target="_blank" rel="noopener">삼성 리모트 테스트 랩<svg aria-hidden="true"><use href="#i-external"/></svg></a>에서 갤럭시를 빌려요</li>
+              <li>삼성 인터넷 설정 → <b>어둡게 보기</b> 켜기</li>
+              <li><a href="probe.html" target="_blank" rel="noopener">검사 페이지<svg aria-hidden="true"><use href="#i-external"/></svg></a>에서 검사값이 255보다 낮은지 확인</li>
+              <li>스크린샷을 올려 갤럭시 칸에 겹쳐 보기</li>
+            </ol>
+            <label class="upload">
+              <input type="file" id="shot" accept="image/*">
+              <span class="btn btn--outline btn--secondary btn--md"><svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>스크린샷 올리기</span>
+            </label>
+            <div class="overlay-ctl" id="overlay-ctl" hidden>
+              <label for="overlay-op">겹치기</label>
+              <input type="range" id="overlay-op" min="0" max="100" value="50">
+              <button class="btn btn--text btn--assistive btn--sm" id="overlay-clear" type="button">지우기</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="acc" id="acc-limits">
+          <summary><span class="acc__title">이 비교의 한계</span><svg class="acc__chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></summary>
+          <div class="acc__body">
+            <ul class="limits-list">
+              <li>아이폰 칸은 화면 크기와 틀만 맞춰요. 그리는 엔진은 지금 브라우저예요.</li>
+              <li>갤럭시 칸은 실기기 기록으로 맞춘 근사예요.</li>
+              <li>프록시로 연 사이트는 로그인 · API 호출이 막힐 수 있어요.</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 할 일 — 아래에 떠 있는 막대: 담기 · 검사 · 수정 요청 -->
+  <div class="dock" id="dock" role="region" aria-label="수정 목록">
+    <p class="dock__msg" id="scan-msg" role="status" aria-live="polite" hidden></p>
+    <div class="dock__in">
+      <div class="dock__sum">
+        <b>수정 목록</b>
+        <span id="basket-sum">비어 있어요</span>
+        <button type="button" class="link-btn" id="basket-clear" hidden>비우기</button>
+      </div>
+      <div class="dock__btns">
+        <button type="button" class="btn btn--outline btn--secondary btn--lg" id="add-screen" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg><span>지금 화면 담기</span>
+        </button>
+        <button type="button" class="btn btn--outline btn--secondary btn--lg" id="scan-all" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-scan"/></svg><span>숨은 화면까지 검사</span>
+        </button>
+        <button type="button" class="btn btn--solid btn--accent btn--lg" id="open-fix" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-spark"/></svg>수정 요청 만들기
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <dialog class="fix" id="fix-dialog" aria-labelledby="fix-title">
+    <form method="dialog" class="fix__in">
+      <header class="fix__head">
+        <div>
+          <h2 id="fix-title">수정 요청 만들기</h2>
+        </div>
+        <button class="btn btn--text btn--assistive btn--md btn--icon" value="close" aria-label="닫기">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>
+        </button>
+      </header>
+
+      <div class="fix__body">
+        <section class="fix__col fix__col--project" aria-label="프로젝트">
+          <h3>프로젝트</h3>
+          <label class="fix__field"><span>프로젝트 이름</span><input class="fix__input" id="fx-name" type="text" placeholder="예: 전시 관람객 앱"></label>
+          <label class="fix__field"><span>저장소 · 폴더 <em>선택</em></span><input class="fix__input" id="fx-repo" type="text" placeholder="예: my-org/my-app · web/" spellcheck="false"></label>
+          <div class="fix__field" role="group" aria-labelledby="fx-stack-label">
+            <span class="fix__label">
+              <span id="fx-stack-label">스택</span>
+              <button type="button" class="help" id="stack-help" aria-expanded="false" aria-controls="stack-tip" aria-label="스택이 무엇인지 설명 보기">
+                <svg aria-hidden="true"><use href="#i-help"/></svg>
+              </button>
+            </span>
+            <div class="tip" id="stack-tip" role="note" hidden>
+              <b>스택은 서비스를 만든 방식이에요</b>
+              <p class="tip__lead">직접 고르지 않아도 돼요. 열린 사이트의 코드 흔적으로 알아내고, 저장소 칸에 공개 GitHub 저장소(<code>owner/repo</code>)를 적으면 그 <code>package.json</code>을 읽어 더 정확하게 정해요.</p>
+              <dl>
+                <dt>바닐라</dt><dd>React · Vue 같은 틀(프레임워크) 없이 <code>HTML</code> · <code>CSS</code> · <code>JS</code> 파일을 직접 쓴 웹이에요. 전시 · 행사용 웹앱에 흔해요.</dd>
+                <dt>React · Vue</dt><dd>화면을 컴포넌트로 나눠 만드는 틀을 쓴 웹이에요. 폴더에 <code>package.json</code>과 <code>.jsx</code> · <code>.vue</code> 파일이 있어요.</dd>
+                <dt>기타</dt><dd>Svelte · Angular 같은 다른 틀이에요. Claude 가 프로젝트를 보고 맞춰 고쳐요.</dd>
+              </dl>
+            </div>
+            <div class="stack-auto" id="fx-stack-auto">
+              <div class="stack-auto__main">
+                <b id="fx-stack-name">알아내는 중…</b>
+                <span class="stack-auto__badge" id="fx-stack-src"></span>
+              </div>
+              <span class="stack-auto__why" id="fx-stack-why"></span>
+              <button type="button" class="link-btn" id="fx-stack-edit">직접 고르기</button>
+            </div>
+            <div class="seg__track fix__stack" id="fx-stack" hidden>
+              <button type="button" class="chip" data-stack="vanilla" aria-pressed="false" title="프레임워크 없이 HTML · CSS · JS 로 만든 웹">바닐라</button>
+              <button type="button" class="chip" data-stack="react" aria-pressed="false" title="React · Next.js 로 만든 웹">React</button>
+              <button type="button" class="chip" data-stack="vue" aria-pressed="false" title="Vue · Nuxt 로 만든 웹">Vue</button>
+              <button type="button" class="chip" data-stack="other" aria-pressed="false" title="모르겠거나 다른 방식">기타</button>
+            </div>
+          </div>
+          <label class="fix__field"><span>메모 <em>선택</em></span><textarea class="fix__input" id="fx-note" rows="2" placeholder="Claude 에게 더 알려 줄 것"></textarea></label>
+        </section>
+
+        <section class="fix__col fix__col--list" aria-label="담은 화면">
+          <h3>담은 화면 <span id="fix-count"></span></h3>
+          <ol class="fix__screens" id="fix-screens"></ol>
+        </section>
+      </div>
+
+      <!-- 지시서 — 처음엔 접어 둔다. 복사 · 내려받기는 펼치지 않아도 된다 -->
+      <details class="fix__doc" id="fix-doc">
+        <summary>
+          <span class="fix__doc-title">지시서 미리보기</span>
+          <span class="fix__doc-meta" id="fix-doc-meta"></span>
+          <svg class="fix__doc-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </summary>
+        <textarea class="fix__preview" id="fix-text" readonly spellcheck="false" aria-label="지시서"></textarea>
+      </details>
+
+      <footer class="fix__foot">
+        <span class="fix__msg" id="fix-msg" role="status" aria-live="polite"></span>
+        <button type="button" class="btn btn--outline btn--secondary btn--md" id="fix-download">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>.md 내려받기
+        </button>
+        <button type="button" class="btn btn--solid btn--accent btn--md" id="fix-copy">
+          <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>복사하기
+        </button>
+      </footer>
+    </form>
+  </dialog>
+
+  <template id="device-tpl">
+    <figure class="device">
+      <figcaption class="device__cap"><b></b><span></span></figcaption>
+      <div class="device__fit">
+        <div class="device__body">
+          <div class="device__screen">
+            <div class="chrome chrome--top"></div>
+            <div class="device__view"><iframe loading="eager"></iframe><img class="device__overlay" alt="" hidden></div>
+            <div class="chrome chrome--bottom"></div>
+          </div>
+        </div>
+      </div>
+      <div class="device__badge"></div>
+    </figure>
+  </template>
+
+  <script src="viewer.js" type="module"></script>
+</body>
+</html>

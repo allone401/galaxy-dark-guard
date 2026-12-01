@@ -1,0 +1,24 @@
+{
+  "version": "2026-10-28",
+  "device": "Galaxy S26 FE · Samsung Internet 29.0 · 어둡게 보기 켬",
+  "source": "전시 웹앱 실기기 기록(2026-10-27~28) · dark-lab v3 결과표. 근사값 — 실기기 스크린샷으로 계속 보정한다.",
+  "notes": [
+    "흰 SVG 를 캔버스에 그려 읽은 값 255 → 179 (sRGB 0.702, OKLab L 0.767)",
+    "CTA #D7D7D7 → 회청색, 구글 흰 버튼 → 회색, 카카오 #FEE500 → 올리브색",
+    "눌림: CSS 배경색 · 그라데이션 · SVG(rect/path/인라인) · <img> · 연한 회색 글자 · 넓은 █ 면 · 그림을 클립한 글자",
+    "그대로: 캔버스 · 흰 글자 · 흰색+투명도 글자 · 1px █ 고리 · 마스크"
+  ],
+  "surface": {
+    "from": 0.62,
+    "map": [[0.62, 0.6], [0.8, 0.68], [1.0, 0.767]],
+    "chroma": 0.72,
+    "tint": [-0.006, -0.022]
+  },
+  "text": { "from": 0.74, "keepWhite": true, "keepTranslucent": true },
+  "line": { "darkBelow": 0.36, "darkTo": 0.56 },
+  "shadow": { "darkBelow": 0.36, "darkTo": 0.56 },
+  "image": { "brightness": 0.702 },
+  "clipText": "erase",
+  "invertDarkText": false,
+  "risk": { "minArea": 400, "minDelta": 0.08 }
+}

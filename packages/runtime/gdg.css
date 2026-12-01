@@ -1,0 +1,59 @@
+/*! Galaxy Dark Guard runtime v0.1.0 · MIT
+ * 삼성 인터넷에서만(<html class="is-samsung">) 동작한다. 다른 브라우저에는 아무 규칙도 걸리지 않는다.
+ *   --face      면 색(캔버스 색)                 --face-out  캔버스를 상자 밖으로 내미는 만큼(투명 테두리 밑까지 칠할 때 음수)
+ *   --ring-c    고리 색 — .gdg-ring 의 1px 고리를 글자(█)로 칠한다(흰 고리는 글자로 또렷했다)
+ *   --tint      .gdg-tint 글자 색                --icon      .gdg-icon 색
+ *   --dim       막 색                            --dim-alpha 막 투명도(기본 0.8)
+ * 연한 회색 글자는 토큰으로 쓰고 아래처럼 흰색 + 투명도로 덮어쓴다(같은 밝기, 흰 글자와 투명도는 눌리지 않는다):
+ *   html.is-samsung { --gray-100: rgba(255,255,255,.84); --gray-200: rgba(255,255,255,.66); }
+ */
+.is-samsung .gdg-host { isolation: isolate; }
+.is-samsung .gdg-face {
+  position: absolute;
+  top: var(--face-out, 0px);
+  left: var(--face-out, 0px);
+  width: calc(100% - 2 * var(--face-out, 0px));
+  height: calc(100% - 2 * var(--face-out, 0px));
+  z-index: -1;
+  display: block;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.is-samsung .gdg-ctext { color: transparent !important; }
+.is-samsung .gdg-tint,
+.is-samsung .gdg-dim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.is-samsung .gdg-dim { z-index: 0; }
+.is-samsung .gdg-icon { display: inline-block; }
+.is-samsung .gdg-icon > canvas { display: block; width: 100%; height: 100%; }
+
+/* 1px 고리 — 테두리 칸은 투명하게 두고 가상 요소로 그린다. 삼성 인터넷에서는 글자(█)로 채워 눌리지 않게 한다.
+   쓰는 요소: class="gdg-ring" + --ring(평소 고리 칠) + --ring-c(삼성 고리 색). ::before 를 이 규칙에 내준다. */
+.gdg-ring { position: relative; }
+.gdg-ring::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--ring-w, 1px));
+  padding: var(--ring-w, 1px);
+  border-radius: inherit;
+  background: var(--ring, transparent);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  pointer-events: none;
+}
+.is-samsung .gdg-ring::before {
+  content: "\2588\2588\2588";
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font: 400px/1 monospace;
+  white-space: nowrap;
+  color: var(--ring-c, transparent);
+}
