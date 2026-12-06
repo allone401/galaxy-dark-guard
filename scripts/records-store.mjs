@@ -3,7 +3,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, upsertService, emptyTeam, normalizeTeam, upsertMember, removeMember } from '../apps/viewer/records-core.js';
+import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, upsertService, upsertProject, emptyTeam, normalizeTeam, upsertMember, removeMember } from '../apps/viewer/records-core.js';
 
 export function recordsDir() {
   return process.env.GDG_HOME || join(homedir(), '.galaxy-dark-guard');
@@ -38,8 +38,9 @@ export function createRecordsStore(dir = recordsDir()) {
     async putInspection(x) { await load(); const r = upsertInspection(data, x); if (r) await save(); return r; },
     async putVerdict(x) { await load(); const r = upsertVerdict(data, x); if (r) await save(); return r; },
     async putService(x) { await load(); const r = upsertService(data, x); if (r) await save(); return r; },
-    /* 기록을 지워도 내 서비스 목록(설정)은 남긴다 */
-    async clear() { await load(); data = { ...emptyRecords(), services: data.services }; await save(); return data; }
+    async putProject(x) { await load(); const r = upsertProject(data, x); if (r) await save(); return r; },
+    /* 기록을 지워도 내 서비스 · 프로젝트 목록(설정)은 남긴다 */
+    async clear() { await load(); data = { ...emptyRecords(), services: data.services, projects: data.projects }; await save(); return data; }
   };
 }
 
@@ -108,8 +109,8 @@ function json(res, code, body) {
   res.end(JSON.stringify(body));
 }
 
-/* /api/records 길 — 처리했으면 true. team 이 있으면 팀 모아 보기 길도 연다 */
-export async function handleRecords(req, res, store, port, team, sync) {
+/* /api/records 길 — 처리했으면 true. team 이 있으면 팀 모아 보기 길도, finder 가 있으면 저장소 주소 찾기 길도 연다 */
+export async function handleRecords(req, res, store, port, team, sync, finder) {
   const path = new URL(req.url, 'http://x').pathname;
   if (!path.startsWith('/api/records')) return false;
   const bad = checkRecordsRequest(req, port);
@@ -131,6 +132,13 @@ export async function handleRecords(req, res, store, port, team, sync) {
     if (!sync) { json(res, 404, { error: '없는 길이에요' }); return true; }
     if (path === '/api/records/sync') { await sync.check(false); json(res, 200, syncView()); }
     else json(res, 200, await sync.pull(new URL(req.url, 'http://x').searchParams.get('force') === '1'));
+    return true;
+  }
+  /* 프로젝트 연결 — 이 계정이 쓸 수 있는 저장소 목록, 한 저장소에서 찾은 배포 주소 후보(읽기만) */
+  if (req.method === 'GET' && (path === '/api/records/repos' || path === '/api/records/repo-links')) {
+    if (!finder) { json(res, 404, { error: '없는 길이에요' }); return true; }
+    if (path === '/api/records/repos') json(res, 200, await finder.repos());
+    else json(res, 200, await finder.links(new URL(req.url, 'http://x').searchParams.get('repo') || ''));
     return true;
   }
   if (req.method !== 'POST') { json(res, 405, { error: '지원하지 않는 요청이에요' }); return true; }
@@ -166,6 +174,9 @@ export async function handleRecords(req, res, store, port, team, sync) {
     const r = await store.putVerdict(body);
     if (r && sync) sync.schedule();
     json(res, r ? 200 : 400, r ? { ok: true, verdict: r } : { error: '판정 형식이 아니에요' });
+  } else if (path === '/api/records/project') {
+    const r = await store.putProject(body);
+    json(res, r ? 200 : 400, r ? { ok: true, project: r } : { error: '저장소 이름이 올바르지 않거나 프로젝트가 너무 많아요' });
   } else if (path === '/api/records/service') {
     const r = await store.putService(body);
     json(res, r ? 200 : 400, r ? { ok: true, service: r } : { error: '서비스 주소가 올바르지 않거나 너무 많아요' });

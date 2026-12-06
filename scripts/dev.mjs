@@ -26,6 +26,8 @@ const team = LOOPBACK ? createTeamStore() : null;
 /* 팀 기록 자동 모으기(GitHub) — 켜 두었으면 시작하고 조금 뒤 한 번 올린다 */
 const { createTeamSync } = await import('./team-sync.mjs');
 const sync = records ? createTeamSync({ dir: records.dir, records }) : null;
+const { createRepoFinder } = await import('./repo-links.mjs');
+const finder = records ? createRepoFinder() : null;   // 프로젝트 연결 — 저장소에서 배포 주소 찾기
 if (sync) sync.loadConfig().then((c) => { if (c.share && c.repo) sync.schedule(5000); }).catch(() => {});
 
 function openBrowser(url) {
@@ -88,7 +90,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/proxy') return proxy(req, res).catch((e) => { res.statusCode = 500; res.end(String(e)); });
   if (path.startsWith('/api/records')) {
     if (!records) { res.statusCode = 404; return res.end('not found'); }
-    return handleRecords(req, res, records, PORT, team, sync).catch((e) => { res.statusCode = 500; res.end(String(e)); });
+    return handleRecords(req, res, records, PORT, team, sync, finder).catch((e) => { res.statusCode = 500; res.end(String(e)); });
   }
   for (const [prefix, dir] of MOUNTS) {
     if (!(path === prefix || path.startsWith(prefix))) continue;

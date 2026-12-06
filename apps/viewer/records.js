@@ -1,6 +1,6 @@
 /* 검사 기록 — 브라우저 쪽. 내 컴퓨터 서버(npm start · 실행 파일)로 켰으면 파일(~/.galaxy-dark-guard)에,
    아니면(공개 배포 · 다른 컴퓨터에서 접속) 이 브라우저에 둔다. 뷰어와 대시보드가 같이 쓴다. */
-import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, upsertService, emptyTeam, normalizeTeam, upsertMember, removeMember } from './records-core.js';
+import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, upsertService, upsertProject, emptyTeam, normalizeTeam, upsertMember, removeMember } from './records-core.js';
 
 const LOCAL_KEY = 'gdg-records';
 
@@ -30,9 +30,10 @@ export async function openRecords() {
         data,
         async putInspection(x) { const v = upsertInspection(data, x); if (v) await post('/api/records/inspection', v).catch(() => {}); return v; },
         async putVerdict(x) { const v = upsertVerdict(data, x); if (v) await post('/api/records/verdict', v).catch(() => {}); return v; },
-        async putService(x) { const v = upsertService(data, x); if (v) await post('/api/records/service', v); return v; },
+        async putService(x) { const v = upsertService(data, x); if (v) await post('/api/records/service', { ...x, ...v }); return v; },
+        async putProject(x) { const v = upsertProject(data, x); if (v) await post('/api/records/project', { ...x, ...v }); return v; },
         async clear() { await post('/api/records/clear', { confirm: true }); data.inspections = []; data.verdicts = []; },
-        async reload() { const b = await (await fetch('/api/records', { cache: 'no-store' })).json(); const n = normalizeRecords(b); data.inspections = n.inspections; data.verdicts = n.verdicts; data.services = n.services; return data; }
+        async reload() { const b = await (await fetch('/api/records', { cache: 'no-store' })).json(); const n = normalizeRecords(b); data.inspections = n.inspections; data.verdicts = n.verdicts; data.services = n.services; data.projects = n.projects; return data; }
       };
     }
   } catch (e) { /* 서버가 없으면 아래 */ }
@@ -44,8 +45,9 @@ export async function openRecords() {
     async putInspection(x) { const v = upsertInspection(data, x); if (v) writeLocal(data); return v; },
     async putVerdict(x) { const v = upsertVerdict(data, x); if (v) writeLocal(data); return v; },
     async putService(x) { const v = upsertService(data, x); if (v) writeLocal(data); return v; },
+    async putProject(x) { const v = upsertProject(data, x); if (v) writeLocal(data); return v; },
     async clear() { data.inspections = []; data.verdicts = []; writeLocal(data); },
-    async reload() { const n = readLocal(); data.inspections = n.inspections; data.verdicts = n.verdicts; data.services = n.services; return data; }
+    async reload() { const n = readLocal(); data.inspections = n.inspections; data.verdicts = n.verdicts; data.services = n.services; data.projects = n.projects; return data; }
   };
 }
 
@@ -118,3 +120,14 @@ export async function openSync() {
 export function newId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
+
+/* 프로젝트 연결 — 내 컴퓨터 서버(gh 로그인)가 있을 때만. 없으면 ok:false 로 주소를 직접 넣게 한다 */
+async function getJson(path) {
+  try {
+    const r = await fetch(path, { cache: 'no-store' });
+    if (!/json/.test(r.headers.get('content-type') || '')) return { ok: false, error: '내 컴퓨터에서 켠 서버에서만 저장소를 읽을 수 있어요' };
+    return await r.json();
+  } catch (e) { return { ok: false, error: '서버에 연결하지 못했어요' }; }
+}
+export const listRepos = () => getJson('/api/records/repos');
+export const findRepoLinks = (repo) => getJson('/api/records/repo-links?repo=' + encodeURIComponent(repo));

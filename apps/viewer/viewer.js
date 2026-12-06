@@ -1,8 +1,8 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
-import { openRecords, newId } from './records.js';
-import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf } from './records-core.js';
-import { listServices, isFirstRun, ago, summaryLine, STATUS } from './services.js';
+import { openRecords, newId, listRepos, findRepoLinks } from './records.js';
+import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf, cleanRepo, cleanFolder, findProject } from './records-core.js';
+import { groupServices, isFirstRun, ago, summaryLine, STATUS } from './services.js';
 
 const DEVICES = [
   { key: 'orig', mode: 'orig', title: '시안', sub: '', w: 390, h: 844, pad: 0 },
@@ -758,7 +758,22 @@ function renderFix() {
   $('#fix-copy').disabled = !n;
   $('#fix-download').disabled = !n;
 }
+/* 홈에서 이 주소를 프로젝트(저장소)에 묶어 두었으면 수정 요청의 저장소 · 이름을 미리 채운다 — 직접 적은 값은 두고 */
+function linkedProject(url) {
+  if (!records || !url) return null;
+  const host = serviceOf(url);
+  const svc = (records.data.services || []).find((x) => x.service === host && x.project && !x.hidden);
+  if (!svc) return null;
+  const p = findProject(records.data, svc.project);
+  return { repoText: svc.project + (svc.folder ? ` · ${svc.folder}/` : ''), name: (p && p.name) || svc.project.split('/')[1], project: p };
+}
 $('#open-fix').addEventListener('click', () => {
+  const linked = linkedProject(state.url);
+  if (linked && !basket.project.repo) {
+    basket.project.repo = linked.repoText;
+    if (!basket.project.name) basket.project.name = linked.name;
+    saveBasket();
+  }
   $('#fx-name').value = basket.project.name;
   $('#fx-repo').value = basket.project.repo;
   $('#fx-note').value = basket.project.note;
@@ -806,6 +821,14 @@ async function checkRepo() {
   repoStack.result = null;
   repoStack.note = '';
   if (!parsed) { renderFix(); return; }
+  /* 연결한 프로젝트면 서버가 gh 로 읽어 둔 스택을 쓴다 — 비공개 저장소도 */
+  const lp = records ? findProject(records.data, `${parsed.owner}/${parsed.repo}`) : null;
+  if (lp && lp.stack) {
+    repoStack.result = { id: lp.stack, name: lp.stackName || STACKS[lp.stack], why: [lp.stackWhy, '연결한 저장소에서 알아냄'].filter(Boolean).join(' · ') };
+    repoStack.pending = false;
+    renderFix();
+    return;
+  }
   repoStack.pending = true;
   renderFix();
   const url = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/HEAD/${parsed.path ? parsed.path + '/' : ''}package.json`;
@@ -1250,7 +1273,7 @@ const example = (() => {
   };
 })();
 
-/* ═══ 시작 — 주소가 있으면 바로 비교, 없으면 기록을 보고 홈(내 서비스) 또는 처음 설정으로 ═══ */
+/* ═══ 시작 — 주소가 있으면 바로 비교, 없으면 기록을 보고 홈(내 프로젝트) 또는 처음 설정으로 ═══ */
 function enter(url, { push = false } = {}) {
   /* 홈에서 들어가면 뒤로 가기로 홈에 돌아오게 한 칸 쌓는다(load 가 이 칸의 주소를 채운다) */
   if (push) history.pushState({ gdg: 'viewer' }, '', '?url=' + encodeURIComponent(url));
@@ -1262,22 +1285,279 @@ function enter(url, { push = false } = {}) {
   load(url);
   requestAnimationFrame(fit);
 }
-window.addEventListener('popstate', () => {
-  /* 비교 화면에서 뒤로 — 주소가 없는 칸이면 홈을 다시 그린다 */
-  if (!new URLSearchParams(location.search).get('url')) location.reload();
-});
+/* 뒤로 · 앞으로 — 주소창에 맞는 화면(홈 또는 비교)을 새로 그린다 */
+window.addEventListener('popstate', () => location.reload());
 
-/* ── 처음 설정 — ① 소개 ② 서비스 등록 ── */
+/* 주소를 기록 형식(출처 + 경로)으로 — 내장 데모 · 이상한 주소는 받지 않는다 */
+function serviceUrl(raw) {
+  let url = '';
+  try { url = cleanUrl(normalize(raw)); } catch (e) { url = ''; }
+  if (!url) return { error: '주소가 올바르지 않아요' };
+  if (isDemoUrl(url)) return { error: '내장 데모 주소는 등록할 수 없어요' };
+  return { url };
+}
+/* '이벤트 앱을' · '예시 사이트를' — 끝 글자에 받침이 있으면 을, 없으면 를. 한글이 아니면 둘 다 */
+function eul(word) {
+  const c = String(word).trim().slice(-1).charCodeAt(0);
+  if (c >= 0xAC00 && c <= 0xD7A3) return word + ((c - 0xAC00) % 28 ? '을' : '를');
+  return word + '을(를)';
+}
+const shortUrl = (u) => String(u).replace(/^https?:\/\//, '').replace(/\/$/, '');
+const repoShort = (r) => String(r).split('/')[1] || r;
+
+/* ═══ 프로젝트 연결 패널 — ① 저장소 고르기 ② 그 저장소에서 찾은 주소 고르기 ═══
+   처음 설정(#setup-connect)과 홈의 '프로젝트 연결' 창(#connect-dlg)이 같이 쓴다 */
+const GENERIC_LABEL = /^(홈페이지|production|prod|preview|staging|github pages|package\.json|사이트|)$/i;
+/* GitHub CLI(gh) 가 없거나 로그인 전 — 팀원이 처음 열면 보통 여기서 시작한다. 한 번만 하면 되는 두 단계를 보여 준다 */
+const NEEDS_GH = new Set(['no-gh', 'no-login']);
+const IS_WIN = /Win/i.test(navigator.platform || navigator.userAgent || '');
+function ghGuideHtml(code) {
+  const install = IS_WIN ? 'winget install --id GitHub.cli' : 'brew install gh';
+  const installed = code === 'no-login';
+  const step = (done, title, cmd, note) => `<li class="${done ? 'is-done' : ''}">
+      <span class="gh-guide__k">${done ? '✓' : ''}</span>
+      <div><b>${title}</b>${done ? '<small>이미 설치돼 있어요</small>' : `<span class="gh-guide__cmd"><code>${esc(cmd)}</code><button type="button" class="gh-guide__copy" data-act="copy" data-copy="${esc(cmd)}">복사</button></span><small>${note}</small>`}</div>
+    </li>`;
+  return `<div class="gh-guide">
+      <b class="gh-guide__title">GitHub 연결이 한 번 필요해요</b>
+      <p>저장소 목록과 배포 주소를 찾으려면 이 컴퓨터에 GitHub CLI(gh)를 설치하고 로그인해야 해요. 팀 기록 자동 올리기도 같은 연결을 써요.</p>
+      <ol class="gh-guide__steps">
+        ${step(installed, '터미널에서 설치', install, IS_WIN ? '설치 뒤 터미널을 새로 열어 주세요' : `Homebrew 가 없으면 <a href="https://cli.github.com" target="_blank" rel="noopener">cli.github.com</a> 에서 설치 파일을 받아요`)}
+        ${step(false, '로그인', 'gh auth login', 'GitHub.com → HTTPS → Login with a web browser 순서로 고르면 브라우저에서 로그인돼요')}
+      </ol>
+      <button type="button" class="btn btn--outline btn--secondary btn--md" data-act="recheck">다 했어요 · 다시 확인</button>
+    </div>`;
+}
+const SOURCE_NAME = { homepage: '저장소 홈페이지', deploy: '배포 기록', pages: 'GitHub Pages', file: '저장소 파일', manual: '직접 넣음' };
+function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
+  const st = { stage: 'repo', repos: null, reposError: '', reposCode: '', loadingRepos: false, filter: '', repo: '', name: '', loading: false, result: null, linkCode: '', error: '', checked: new Set(), extra: [] };
+  let seq = 0;
+  const H = setup ? 'h1' : 'h2';
+  const projectIn = (repo) => records && findProject(records.data, repo);
+  const connected = (repo) => { const p = projectIn(repo); return p && !p.hidden; };
+  const registered = (url) => {
+    const host = serviceOf(url);
+    return Boolean(records && (records.data.services || []).some((x) => x.service === host && !x.hidden));
+  };
+  const allLinks = () => [...((st.result && st.result.links) || []), ...st.extra];
+  const titleOf = (l) => l.folder || (!GENERIC_LABEL.test(l.label || '') ? l.label : '') || (l.source === 'deploy' && l.label ? `${l.label} 배포` : '') || shortUrl(l.url).split('/')[0];
+
+  async function loadRepos() {
+    if (st.repos || st.loadingRepos) return;
+    st.loadingRepos = true;
+    renderList();
+    const r = await listRepos();
+    st.loadingRepos = false;
+    st.repos = r.ok ? r.repos : [];
+    st.reposError = r.ok ? '' : r.error || '저장소 목록을 불러오지 못했어요';
+    st.reposCode = r.ok ? '' : r.code || '';
+    renderList();
+  }
+  function open(repo = '') {
+    st.error = '';
+    if (repo) { pickRepo(repo); return; }
+    st.stage = 'repo';
+    render();
+    loadRepos();
+  }
+  async function pickRepo(raw) {
+    const repo = cleanRepo(raw);
+    if (!repo) { st.error = '저장소 이름이 올바르지 않아요 — 예: my-org/my-app 또는 GitHub 주소'; render(); return; }
+    const old = projectIn(repo);
+    Object.assign(st, { stage: 'links', repo, name: old && old.name ? old.name : '', loading: true, result: null, linkCode: '', error: '', checked: new Set(), extra: [] });
+    render();
+    const my = ++seq;
+    const r = await findRepoLinks(repo);
+    if (my !== seq || st.stage !== 'links') return;
+    st.loading = false;
+    if (r.ok) {
+      st.result = r;
+      st.repo = r.repo || repo;
+      r.links.forEach((l, i) => { if (l.pick && !registered(l.url)) st.checked.add(i); });
+    } else {
+      st.result = { links: [], stack: null, folders: [] };
+      st.linkCode = r.code || '';
+      /* gh 가 없거나 로그인 전이면 빈 목록 안내가 대신 말한다 */
+      st.error = NEEDS_GH.has(st.linkCode) ? '' : (r.error || '저장소를 읽지 못했어요') + ' — 주소는 아래에 직접 넣을 수 있어요';
+    }
+    render();
+  }
+  function addExtra(raw) {
+    const r = serviceUrl(raw);
+    if (r.error) { st.error = r.error; render(); return false; }
+    const n = (st.result ? st.result.links.length : 0) + st.extra.length;
+    st.extra.push({ url: r.url, label: '', folder: '', source: 'manual', note: '' });
+    st.checked.add(n);
+    st.error = '';
+    render();
+    return true;
+  }
+  async function save() {
+    const links = allLinks().filter((l, i) => st.checked.has(i) && !registered(l.url));
+    if (setup && !links.length) { st.error = '주소를 하나 이상 고르거나 직접 넣어 주세요'; render(); return; }
+    const btn = root.querySelector('[data-act="save"]');
+    if (btn) btn.disabled = true;
+    try {
+      const store = await recordsReady;
+      const stack = st.result && st.result.stack;
+      await store.putProject({ repo: st.repo, name: st.name, hidden: false, addedAt: new Date().toISOString(), ...(stack ? { stack: stack.id, stackName: stack.name, stackWhy: stack.why } : {}) });
+      const t0 = Date.now();
+      for (const [i, l] of links.entries()) {
+        const u = serviceUrl(l.url);
+        if (u.error) continue;
+        await store.putService({ url: u.url, name: l.folder || (!GENERIC_LABEL.test(l.label || '') ? l.label : ''), project: st.repo, folder: l.folder || '', addedAt: new Date(t0 - i * 1000).toISOString() });
+      }
+      if (st.result && st.result.folders) folderCache.set(st.repo.toLowerCase(), st.result.folders);
+      onDone({ repo: st.repo, name: st.name || repoShort(st.repo), n: links.length });
+    } catch (e) {
+      st.error = '저장하지 못했어요 — 서버가 켜져 있는지 확인해 주세요';
+      render();
+    } finally { if (btn) btn.disabled = false; }
+  }
+
+  function repoListHtml() {
+    if (st.loadingRepos) return '<p class="connect__msg">이 컴퓨터의 GitHub 계정으로 저장소 목록을 불러오는 중…</p>';
+    if (NEEDS_GH.has(st.reposCode)) return ghGuideHtml(st.reposCode) + `<p class="connect__msg">지금은 위 칸에 owner/name 을 적${setup ? '거나, 아래 \'저장소 없이 주소만 넣을게요\'로 시작해' : '어'}도 돼요.</p>`;
+    if (st.repos && !st.repos.length && !st.reposError) return '<p class="connect__msg">이 GitHub 계정으로 쓸 수 있는 저장소가 없어요. 저장소 관리자에게 초대를 받거나, 위 칸에 owner/name 을 적어 주세요.</p>';
+    const f = st.filter.trim().toLowerCase();
+    const list = (st.repos || []).filter((r) => !f || r.repo.toLowerCase().includes(f)).slice(0, 40);
+    const typed = cleanRepo(st.filter);
+    const extra = typed && !list.some((r) => r.repo.toLowerCase() === typed.toLowerCase())
+      ? `<li><button type="button" class="repo-item" data-repo="${esc(typed)}"><svg class="icon" aria-hidden="true"><use href="#i-repo"/></svg><span class="repo-item__name"><b>${esc(repoShort(typed))}</b><span>${esc(typed.split('/')[0])} · 직접 적은 저장소</span></span></button></li>` : '';
+    const items = list.map((r) => `<li><button type="button" class="repo-item" data-repo="${esc(r.repo)}">
+        <svg class="icon" aria-hidden="true"><use href="#i-repo"/></svg>
+        <span class="repo-item__name"><b>${esc(repoShort(r.repo))}</b><span>${esc(r.repo.split('/')[0])}${r.description ? ' · ' + esc(r.description) : ''}</span></span>
+        <span class="repo-item__meta">${connected(r.repo) ? '<em>연결됨</em>' : ''}${r.private ? '비공개' : '공개'}${r.pushedAt ? ' · ' + esc(ago(r.pushedAt)) : ''}</span>
+      </button></li>`).join('');
+    const err = st.reposError ? `<p class="connect__msg is-bad">${esc(st.reposError)}. 위 칸에 owner/name 이나 GitHub 주소를 직접 적어도 돼요.</p>` : '';
+    const none = !items && !extra && st.repos && st.repos.length && f ? '<p class="connect__msg">맞는 저장소가 없어요. owner/name 으로 적으면 바로 연결할 수 있어요.</p>' : '';
+    return err + none + (items || extra ? `<ul class="repo-list">${extra}${items}</ul>` : '');
+  }
+  function renderList() {
+    const el = root.querySelector('.connect__repos');
+    if (el) el.innerHTML = repoListHtml();
+  }
+  function linksHtml() {
+    if (st.loading) return '<div class="connect__loading" role="status"><span class="spin" aria-hidden="true"></span><div><b>배포 주소를 찾는 중…</b><span>저장소 홈페이지 · 배포 기록 · README · 워크플로 · hosts.json 을 보고 있어요</span></div></div>';
+    const links = allLinks();
+    const rows = links.map((l, i) => {
+      const done = registered(l.url);
+      const src = l.source === 'deploy' ? `배포 기록 · ${l.label}` : l.source === 'file' ? (l.note || '저장소 파일').split(' · ')[0] : SOURCE_NAME[l.source] || '';
+      return `<li><label class="link-item${done ? ' is-done' : ''}">
+          <input type="checkbox" data-i="${i}" ${st.checked.has(i) || done ? 'checked' : ''} ${done ? 'disabled' : ''}>
+          <span class="link-item__main"><b>${esc(titleOf(l))}</b>${titleOf(l) !== shortUrl(l.url) ? `<span class="link-item__url">${esc(shortUrl(l.url))}</span>` : ''}${l.note && l.source !== 'file' ? `<span class="link-item__note">${esc(l.note)}</span>` : ''}</span>
+          <span class="link-item__tags">${done ? '<em>등록됨</em>' : ''}${l.folder ? `<span>${esc(l.folder)}/</span>` : ''}<span class="link-item__src" title="${esc(l.note || '')}">${esc(src)}</span></span>
+        </label></li>`;
+    }).join('');
+    const empty = links.length ? ''
+      : NEEDS_GH.has(st.linkCode) ? `<p class="connect__empty">이 컴퓨터가 GitHub 에 연결되지 않아 저장소를 읽지 못했어요. 주소를 아래에 직접 넣어 주세요 — 저장소 이름은 그대로 연결돼요.${st.linkCode === 'no-gh' ? ' GitHub CLI 를 설치하면 다음부터 주소를 찾아 와요.' : ' gh auth login 으로 로그인하면 다음부터 주소를 찾아 와요.'}</p>`
+      : '<p class="connect__empty">이 저장소에서는 배포 주소를 찾지 못했어요. 주소를 아래에 직접 넣어 주세요 — 개발 중인 화면(localhost)도 돼요.</p>';
+    return (rows ? `<ul class="link-list">${rows}</ul>` : '') + empty;
+  }
+  function render() {
+    const kicker = setup ? `<p class="setup__kicker">${st.stage === 'repo' ? '2 / 3 · 프로젝트 저장소' : '3 / 3 · 검사할 주소'}</p>` : '';
+    const steps = setup ? `<p class="steps" aria-hidden="true"><i></i><i${st.stage === 'repo' ? ' class="is-on"' : ''}></i><i${st.stage === 'links' ? ' class="is-on"' : ''}></i></p>` : '';
+    if (st.stage === 'repo') {
+      root.innerHTML = `${kicker}
+        <${H} class="setup__title connect__title" tabindex="-1">어떤 프로젝트를 검사할까요?</${H}>
+        <p class="setup__lead">GitHub 저장소를 고르면 그 저장소에서 배포된 주소를 찾아 와요.<br>수정 요청도 이 저장소로 보내게 돼요.</p>
+        <form class="connect__search" novalidate>
+          <div class="field"><svg class="field__icon" aria-hidden="true"><use href="#i-search"/></svg><input type="text" spellcheck="false" autocomplete="off" placeholder="저장소 이름으로 찾기 · owner/name · GitHub 주소" aria-label="저장소 찾기" value="${esc(st.filter)}"></div>
+        </form>
+        <div class="connect__repos">${repoListHtml()}</div>
+        <p class="setup__err" role="alert"${st.error ? '' : ' hidden'}>${esc(st.error)}</p>
+        <div class="setup__btns">
+          <button type="button" class="btn btn--outline btn--assistive btn--lg" data-act="back">${setup ? '이전' : '닫기'}</button>
+          ${setup ? '<button type="button" class="connect__manual" data-act="manual">저장소 없이 주소만 넣을게요</button>' : ''}
+        </div>${steps}`;
+      const input = root.querySelector('.connect__search input');
+      input.addEventListener('input', () => { st.filter = input.value; st.error = ''; renderList(); });
+      root.querySelector('.connect__search').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const f = st.filter.trim().toLowerCase();
+        const list = (st.repos || []).filter((r) => r.repo.toLowerCase().includes(f));
+        if (cleanRepo(st.filter)) pickRepo(st.filter);
+        else if (f && list.length === 1) pickRepo(list[0].repo);
+        else { st.error = f ? '목록에서 저장소를 누르거나 owner/name 으로 적어 주세요' : '저장소를 골라 주세요'; render(); }
+      });
+      requestAnimationFrame(() => { const i = root.querySelector('.connect__search input'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } });
+    } else {
+      const stack = st.result && st.result.stack;
+      const n = allLinks().filter((l, i) => st.checked.has(i) && !registered(l.url)).length;
+      const saveLabel = setup ? (n ? `${n}개 등록하고 시작하기` : '등록하고 시작하기') : (n ? `연결하고 주소 ${n}개 등록` : '프로젝트만 연결');
+      root.innerHTML = `${kicker}
+        <${H} class="setup__title connect__title" tabindex="-1">검사할 주소를 고르세요</${H}>
+        <p class="setup__lead">${st.loading || (st.result && st.result.links.length)
+          ? `<b>${esc(st.repo)}</b>에서 찾은 주소예요. 갤럭시 폰에서 여는 화면을 골라 주세요.`
+          : `<b>${esc(st.repo)}</b>에 묶을 주소를 넣어 주세요. 갤럭시 폰에서 여는 화면이면 돼요.`}</p>
+        <div class="connect__proj">
+          <label class="connect__name"><span>프로젝트 이름</span><span class="field"><input type="text" maxlength="40" value="${esc(st.name)}" placeholder="${esc(repoShort(st.repo))}"></span></label>
+          ${stack ? `<p class="connect__stack"><span>스택</span><b>${esc(stack.name)}</b><small>${esc(stack.why || '')}</small></p>` : ''}
+        </div>
+        <div class="connect__links">${linksHtml()}</div>
+        <form class="connect__add" novalidate>
+          <div class="field"><svg class="field__icon" aria-hidden="true"><use href="#i-link"/></svg><input type="text" inputmode="url" spellcheck="false" placeholder="주소 직접 추가 — https://… 또는 localhost:3000" aria-label="주소 직접 추가"></div>
+          <button type="submit" class="btn btn--outline btn--secondary btn--md">추가</button>
+        </form>
+        <p class="connect__hint">localhost 주소는 그때 이 컴퓨터의 그 포트에 켜져 있는 화면이 열려요. 다른 프로젝트가 같은 포트를 쓰고 있으면 그 화면이 떠요.</p>
+        <p class="setup__err" role="alert"${st.error ? '' : ' hidden'}>${esc(st.error)}</p>
+        <div class="setup__btns">
+          <button type="button" class="btn btn--outline btn--assistive btn--lg" data-act="repo">이전</button>
+          <button type="button" class="btn btn--solid btn--accent btn--lg" data-act="save"${st.loading ? ' disabled' : ''}>${esc(saveLabel)}</button>
+        </div>${steps}`;
+      root.querySelector('.connect__name input').addEventListener('input', (e) => { st.name = e.target.value.trim(); });
+      root.querySelectorAll('.link-item input[type=checkbox]').forEach((c) => c.addEventListener('change', () => {
+        const i = +c.dataset.i;
+        if (c.checked) st.checked.add(i); else st.checked.delete(i);
+        const b = root.querySelector('[data-act="save"]');
+        const n2 = allLinks().filter((l, k) => st.checked.has(k) && !registered(l.url)).length;
+        if (b) b.textContent = setup ? (n2 ? `${n2}개 등록하고 시작하기` : '등록하고 시작하기') : (n2 ? `연결하고 주소 ${n2}개 등록` : '프로젝트만 연결');
+      }));
+      root.querySelector('.connect__add').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const i = e.target.querySelector('input');
+        if (!i.value.trim()) { i.focus(); return; }
+        if (addExtra(i.value.trim())) root.querySelector('.connect__add input').focus();
+      });
+    }
+  }
+  root.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-repo], [data-act]');
+    if (!b || !root.contains(b)) return;
+    if (b.dataset.repo) { pickRepo(b.dataset.repo); return; }
+    const act = b.dataset.act;
+    if (act === 'back') onBack();
+    else if (act === 'manual') onManual();
+    else if (act === 'repo') { st.stage = 'repo'; st.error = ''; seq++; render(); loadRepos(); }
+    else if (act === 'save') save();
+    else if (act === 'recheck') { Object.assign(st, { repos: null, reposError: '', reposCode: '' }); loadRepos(); }
+    else if (act === 'copy') {
+      navigator.clipboard.writeText(b.dataset.copy || '').then(() => { b.textContent = '복사됨'; setTimeout(() => { b.textContent = '복사'; }, 1500); }).catch(() => {});
+    }
+  });
+  return { open, focus: () => { const t = root.querySelector('.connect__title'); if (t) t.focus(); } };
+}
+const folderCache = new Map();
+
+/* ── 처음 설정 — ① 소개 ② 저장소 ③ 주소 (또는 저장소 없이 주소만) ── */
+const setupConnect = connectPanel($('#setup-connect'), {
+  setup: true,
+  onBack: () => showSetup(1),
+  onManual: () => showSetup('manual'),
+  onDone: ({ name, n }) => showHome(`${eul(name)} 연결하고 주소 ${n}개를 등록했어요. 카드를 눌러 첫 비교를 시작해 보세요.`)
+});
 function showSetup(step = 1) {
   document.body.classList.remove('is-home');
   document.body.classList.add('is-landing');
   $('#home').hidden = true;
   $('#landing').hidden = false;
   $('#setup-intro').hidden = step !== 1;
-  $('#setup').hidden = step !== 2;
-  if (step === 1) { example.start(); $('#setup-go').focus(); }
+  $('#setup-connect').hidden = step !== 2;
+  $('#setup').hidden = step !== 'manual';
+  if (step === 1) { example.start(); $('#setup-go').focus(); return; }
+  example.stop();
+  if (step === 2) setupConnect.open();
   else {
-    example.stop();
     if (!$('#setup-rows').children.length) addSetupRow();
     $('#setup .setup__title').focus();
   }
@@ -1307,16 +1587,8 @@ function syncSetupRows() {
   rows.forEach((li) => { li.querySelector('.setup__rm').hidden = rows.length === 1; });
   $('#setup-more').hidden = rows.length >= 8;
 }
-/* 주소를 기록 형식(출처 + 경로)으로 — 내장 데모 · 이상한 주소는 받지 않는다 */
-function serviceUrl(raw) {
-  let url = '';
-  try { url = cleanUrl(normalize(raw)); } catch (e) { url = ''; }
-  if (!url) return { error: '주소가 올바르지 않아요' };
-  if (isDemoUrl(url)) return { error: '내장 데모 주소는 등록할 수 없어요' };
-  return { url };
-}
 $('#setup-go').addEventListener('click', () => showSetup(2));
-$('#setup-back').addEventListener('click', () => showSetup(1));
+$('#setup-back').addEventListener('click', () => showSetup(2));
 $('#setup-more').addEventListener('click', () => addSetupRow(true));
 $('#setup').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -1342,22 +1614,18 @@ $('#setup').addEventListener('submit', async (e) => {
     const t0 = Date.now();
     for (const [i, p] of picks.entries()) await r.putService({ ...p, addedAt: new Date(t0 - i * 1000).toISOString() });
     const n = new Set(picks.map((p) => serviceOf(p.url))).size;
-    showHome(`서비스 ${n}개를 등록했어요. 카드를 눌러 첫 비교를 시작해 보세요.`);
+    showHome(`주소 ${n}개를 등록했어요. 카드를 눌러 첫 비교를 시작해 보세요.`);
   } catch (e2) {
     err.textContent = '저장하지 못했어요 — 서버가 켜져 있는지 확인해 주세요'; err.hidden = false;
   } finally { btn.disabled = false; }
 });
 
-/* ── 홈 — 내 서비스 ── */
-/* '이벤트 앱을' · '예시 사이트를' — 끝 글자에 받침이 있으면 을, 없으면 를. 한글이 아니면 둘 다 */
-function eul(word) {
-  const c = String(word).trim().slice(-1).charCodeAt(0);
-  if (c >= 0xAC00 && c <= 0xD7A3) return word + ((c - 0xAC00) % 28 ? '을' : '를');
-  return word + '을(를)';
-}
+/* ── 홈 — 프로젝트별 묶음 ── */
 const TONE_CLASS = { neutral: '', negative: ' is-negative', cautionary: ' is-cautionary', positive: ' is-positive' };
 function initialOf(name) { return (String(name).replace(/^https?:\/\//, '').trim()[0] || '?').toUpperCase(); }
 function hueOf(s) { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; }
+let homeGroups = [];
+let homeCards = [];
 function showHome(note = '') {
   document.body.classList.remove('is-landing');
   document.body.classList.add('is-home');
@@ -1370,21 +1638,12 @@ function showHome(note = '') {
   el.textContent = note;
   el.hidden = !note;
 }
-function renderHome() {
-  const cards = records ? listServices(records.data) : [];
-  const now = Date.now();
-  const need = cards.filter((c) => c.attention).length;
-  const fresh = cards.filter((c) => c.status === 'new').length;
-  $('#home-sub').textContent = !cards.length ? ''
-    : `서비스 ${cards.length}개` + (need ? ` · 손볼 곳이 있는 서비스 ${need}개` : fresh ? ` · 아직 비교 전 ${fresh}개` : ' · 모두 괜찮아요');
-  $('#home-empty').hidden = cards.length > 0;
-  const list = $('#svcs');
-  list.innerHTML = cards.map((c, i) => {
-    const st = STATUS[c.status];
-    const tag = c.status === 'remaining' ? `${st.label} ${c.last.after}` : st.label;
-    const when = c.lastAt ? `${ago(c.lastAt, now)} 비교` : '등록만 했어요';
-    const shown = c.url.replace(/^https?:\/\//, '').replace(/\/$/, '');
-    return `<li class="svc${c.attention ? ' is-attention' : ''}">
+function cardHtml(c, i, now) {
+  const st = STATUS[c.status];
+  const tag = c.status === 'remaining' ? `${st.label} ${c.last.after}` : st.label;
+  const when = c.lastAt ? `${ago(c.lastAt, now)} 비교` : '등록만 했어요';
+  const shown = shortUrl(c.url);
+  return `<li class="svc${c.attention ? ' is-attention' : ''}">
       <button type="button" class="svc__open" data-i="${i}" aria-label="${esc(c.name)} 비교하기">
         <span class="svc__top">
           <span class="svc__mark" style="--h:${hueOf(c.service)}" aria-hidden="true">${esc(initialOf(c.name))}</span>
@@ -1392,28 +1651,125 @@ function renderHome() {
         </span>
         <b class="svc__name">${esc(c.name)}</b>
         ${shown !== c.name ? `<span class="svc__url">${esc(shown)}</span>` : ''}
+        ${c.last && c.last.screen && c.last.screen !== c.name ? `<span class="svc__screen" title="마지막으로 비교했을 때 열린 화면의 제목">열린 화면 · ${esc(c.last.screen)}</span>` : ''}
         <span class="svc__line">${esc(summaryLine(c))}</span>
-        <span class="svc__meta"><span>${esc(when)}</span>${c.inspections ? `<span>검사 ${c.inspections}번</span>` : ''}${c.last && c.last.outcome === 'ok' && !c.judged ? '<span>실기기 대조 전</span>' : ''}</span>
+        <span class="svc__meta">${LOCAL_HOST.test(c.service) ? '<span class="svc__local" title="이 컴퓨터에서 지금 그 포트에 켜져 있는 화면이 열려요">내 컴퓨터</span>' : ''}${c.folder ? `<span>${esc(c.folder)}/</span>` : ''}<span>${esc(when)}</span>${c.inspections ? `<span>검사 ${c.inspections}번</span>` : ''}${c.last && c.last.outcome === 'ok' && !c.judged ? '<span>실기기 대조 전</span>' : ''}</span>
         <span class="svc__go" aria-hidden="true">비교하기 →</span>
       </button>
-      <button type="button" class="svc__edit" data-i="${i}" aria-label="${esc(c.name)} 고치기" title="이름 · 주소 고치기"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+      <button type="button" class="svc__edit" data-i="${i}" aria-label="${esc(c.name)} 고치기" title="이름 · 주소 · 프로젝트 고치기"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
     </li>`;
-  }).join('');
-  list.querySelectorAll('.svc__open').forEach((b) => b.addEventListener('click', () => {
-    const c = cards[+b.dataset.i];
-    try { enter(normalize(c.url), { push: true }); } catch (e) { /* 등록할 때 이미 걸렀다 */ }
-  }));
-  list.querySelectorAll('.svc__edit').forEach((b) => b.addEventListener('click', () => openServiceDialog(cards[+b.dataset.i])));
 }
+function renderHome() {
+  homeGroups = records ? groupServices(records.data) : [];
+  homeCards = homeGroups.flatMap((g) => g.cards);
+  const now = Date.now();
+  const nProj = homeGroups.filter((g) => g.project).length;
+  const need = homeCards.filter((c) => c.attention).length;
+  const fresh = homeCards.filter((c) => c.status === 'new').length;
+  const parts = [];
+  if (nProj) parts.push(`프로젝트 ${nProj}개`);
+  if (homeCards.length) parts.push(`주소 ${homeCards.length}개`);
+  if (need) parts.push(`손볼 곳이 있는 주소 ${need}개`);
+  else if (fresh) parts.push(`아직 비교 전 ${fresh}개`);
+  else if (homeCards.length) parts.push('모두 괜찮아요');
+  $('#home-sub').textContent = parts.join(' · ');
+  $('#home-empty').hidden = homeGroups.length > 0;
+  let k = 0;
+  $('#pgroups').innerHTML = homeGroups.map((g, gi) => {
+    const p = g.project;
+    const name = p ? (p.name || repoShort(p.repo)) : '저장소 연결 안 된 주소';
+    const meta = p
+      ? `<a href="https://github.com/${esc(p.repo)}" target="_blank" rel="noopener">${esc(p.repo)}</a>${p.stackName ? ` · ${esc(p.stackName)}` : ''} · 주소 ${g.cards.length}개`
+      : '카드의 연필 단추로 프로젝트를 정하면 수정 요청이 그 저장소로 가요';
+    const cards = g.cards.map((c) => cardHtml(c, k++, now)).join('');
+    return `<section class="pgroup${p ? '' : ' is-loose'}" aria-label="${esc(name)}">
+        <header class="pgroup__head">
+          <span class="pgroup__icon" aria-hidden="true"><svg class="icon"><use href="#${p ? 'i-repo' : 'i-link'}"/></svg></span>
+          <div class="pgroup__id"><h2 class="pgroup__name">${esc(name)}${g.attention ? `<span class="pgroup__badge">손볼 곳 ${g.attention}</span>` : ''}</h2><p class="pgroup__meta">${meta}</p></div>
+          ${p ? `<div class="pgroup__actions">
+            <button type="button" class="btn btn--text btn--assistive btn--sm" data-g="${gi}" data-act="find"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>주소 찾기</button>
+            <button type="button" class="pgroup__edit" data-g="${gi}" data-act="edit" aria-label="${esc(name)} 프로젝트 고치기" title="프로젝트 고치기"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg></button>
+          </div>` : ''}
+        </header>
+        ${cards ? `<ul class="svcs">${cards}</ul>` : `<div class="pgroup__empty"><span>아직 등록한 주소가 없어요.</span><button type="button" class="link-btn" data-g="${gi}" data-act="find">저장소에서 주소 찾기</button></div>`}
+      </section>`;
+  }).join('');
+}
+$('#pgroups').addEventListener('click', (e) => {
+  const open = e.target.closest('.svc__open');
+  if (open) { try { enter(normalize(homeCards[+open.dataset.i].url), { push: true }); } catch (err) { /* 등록할 때 이미 걸렀다 */ } return; }
+  const edit = e.target.closest('.svc__edit');
+  if (edit) { openServiceDialog(homeCards[+edit.dataset.i]); return; }
+  const act = e.target.closest('[data-act]');
+  if (!act) return;
+  const g = homeGroups[+act.dataset.g];
+  if (!g || !g.project) return;
+  if (act.dataset.act === 'find') openConnect(g.project.repo);
+  else if (act.dataset.act === 'edit') openProjectDialog(g);
+});
 
-/* ── 서비스 추가 · 고치기 ── */
+/* ── 프로젝트 연결 창 ── */
+const connectDlg = $('#connect-dlg');
+const dlgConnect = connectPanel($('#connect-dlg-body'), {
+  onBack: () => connectDlg.close(),
+  onManual: () => {},
+  onDone: ({ name, n }) => { connectDlg.close(); showHome(n ? `${eul(name)} 연결하고 주소 ${n}개를 등록했어요.` : `${eul(name)} 연결했어요. 주소는 '주소 찾기'나 '주소 추가'로 넣을 수 있어요.`); }
+});
+function openConnect(repo = '') {
+  connectDlg.showModal();
+  dlgConnect.open(repo);
+}
+$('#proj-add').addEventListener('click', () => openConnect());
+
+/* ── 프로젝트 고치기 ── */
+const peDlg = $('#pe-dlg');
+let peGroup = null;
+function openProjectDialog(g) {
+  peGroup = g;
+  $('#pe-repo').textContent = g.project.repo;
+  $('#pe-name').value = g.project.name || '';
+  $('#pe-name').placeholder = repoShort(g.project.repo);
+  peDlg.showModal();
+  $('#pe-name').focus();
+}
+$('#pe-cancel').addEventListener('click', () => peDlg.close());
+$('#pe-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!peGroup) return;
+  await (await recordsReady).putProject({ repo: peGroup.project.repo, name: $('#pe-name').value.trim() });
+  peDlg.close();
+  showHome();
+});
+$('#pe-hide').addEventListener('click', async () => {
+  if (!peGroup) return;
+  const store = await recordsReady;
+  await store.putProject({ repo: peGroup.project.repo, hidden: true });
+  for (const c of peGroup.cards) await store.putService({ url: c.url, hidden: true });
+  peDlg.close();
+  showHome(`${eul(peGroup.project.name || repoShort(peGroup.project.repo))} 홈에서 뺐어요. 검사 기록은 그대로 남아요.`);
+});
+
+/* ── 주소 추가 · 고치기 ── */
 const svcDlg = $('#svc-dlg');
 let editing = null;
+function fillProjectSelect(selected = '') {
+  const projects = records ? (records.data.projects || []).filter((p) => !p.hidden) : [];
+  $('#svc-project').innerHTML = `<option value="">연결 안 함</option>` + projects.map((p) => `<option value="${esc(p.repo)}"${p.repo.toLowerCase() === String(selected).toLowerCase() ? ' selected' : ''}>${esc(p.name || repoShort(p.repo))} — ${esc(p.repo)}</option>`).join('');
+  syncFolders();
+}
+function syncFolders() {
+  const folders = folderCache.get(String($('#svc-project').value).toLowerCase()) || [];
+  $('#svc-folders').innerHTML = folders.map((f) => `<option value="${esc(f)}">`).join('');
+}
+$('#svc-project').addEventListener('change', syncFolders);
 function openServiceDialog(card = null) {
   editing = card;
-  $('#svc-dlg-title').textContent = card ? '서비스 고치기' : '서비스 추가';
+  $('#svc-dlg-title').textContent = card ? '주소 고치기' : '주소 추가';
   $('#svc-url').value = card ? card.url : '';
   $('#svc-name').value = card && card.named ? card.name : '';
+  const firstProject = records && (records.data.projects || []).find((p) => !p.hidden);
+  fillProjectSelect(card ? card.project : (firstProject ? firstProject.repo : ''));
+  $('#svc-folder').value = card ? card.folder || '' : '';
   $('#svc-hide').hidden = !card;
   $('#svc-err').hidden = true;
   svcDlg.showModal();
@@ -1425,15 +1781,21 @@ $('#svc-url').addEventListener('input', () => { $('#svc-err').hidden = true; });
 $('#svc-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const err = $('#svc-err');
-  const r = serviceUrl($('#svc-url').value.trim());
   if (!$('#svc-url').value.trim()) { err.textContent = '주소를 넣어 주세요'; err.hidden = false; $('#svc-url').focus(); return; }
+  const r = serviceUrl($('#svc-url').value.trim());
   if (r.error) { err.textContent = r.error; err.hidden = false; $('#svc-url').focus(); return; }
   try {
     const store = await recordsReady;
     /* 주소의 서비스(호스트)를 바꿨으면 예전 카드는 홈에서 뺀다 — 검사 기록은 그대로 */
     if (editing && serviceOf(r.url) !== editing.service) await store.putService({ url: editing.url, hidden: true });
-    const saved = await store.putService({ url: r.url, name: $('#svc-name').value.trim(), addedAt: new Date().toISOString() });
-    if (!saved) { err.textContent = '서비스는 60개까지 둘 수 있어요'; err.hidden = false; return; }
+    const saved = await store.putService({
+      url: r.url,
+      name: $('#svc-name').value.trim(),
+      project: $('#svc-project').value,
+      folder: cleanFolder($('#svc-folder').value),
+      addedAt: new Date().toISOString()
+    });
+    if (!saved) { err.textContent = '주소는 60개까지 둘 수 있어요'; err.hidden = false; return; }
     svcDlg.close();
     showHome(editing ? '' : `${eul(saved.name || saved.service)} 추가했어요.`);
   } catch (e2) { err.textContent = '저장하지 못했어요 — 서버가 켜져 있는지 확인해 주세요'; err.hidden = false; }

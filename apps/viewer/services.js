@@ -35,7 +35,7 @@ export function listServices(data, { now = Date.now() } = {}) {
 
   const known = new Set(services.map((s) => s.service));
   const cards = [];
-  const card = (service, url, name, registered, addedAt) => {
+  const card = (service, url, name, registered, addedAt, project = '', folder = '') => {
     const h = byHost.get(service) || { n: 0, last: null };
     const last = h.last;
     const status = statusOf(last);
@@ -45,16 +45,18 @@ export function listServices(data, { now = Date.now() } = {}) {
       name: name || service,
       named: Boolean(name),
       registered,
+      project,
+      folder,
       addedAt: addedAt || null,
       inspections: h.n,
       lastAt: last ? last.at : null,
-      last: last ? { outcome: last.outcome, reason: last.reason || '', before: last.before, after: last.after, hasFix: last.hasFix } : null,
+      last: last ? { outcome: last.outcome, reason: last.reason || '', before: last.before, after: last.after, hasFix: last.hasFix, screen: last.screen || '' } : null,
       judged: judged.get(service) || 0,
       status,
       attention: Boolean(STATUS[status].attention)
     });
   };
-  for (const s of services) if (!s.hidden) card(s.service, s.url, s.name, true, s.addedAt);
+  for (const s of services) if (!s.hidden) card(s.service, s.url, s.name, true, s.addedAt, s.project || '', s.folder || '');
   for (const [service, h] of byHost) if (!known.has(service)) card(service, h.last.url, '', false, null);
 
   /* 최근에 손댄 것부터 — 검사한 적 없으면 등록한 때 */
@@ -62,9 +64,27 @@ export function listServices(data, { now = Date.now() } = {}) {
   return cards.sort((a, b) => when(b).localeCompare(when(a)));
 }
 
-/* 처음 쓰는 사람 — 등록한 서비스도(뺀 것 포함) 검사 기록도 없다 */
+/* 홈 — 프로젝트(저장소)별로 묶는다. 연결한 프로젝트는 주소가 없어도 보이고(주소 찾기로 채운다),
+   저장소에 묶이지 않은 주소는 맨 끝 '저장소 연결 안 됨' 묶음으로. 최근에 손댄 묶음부터 */
+export function groupServices(data, opts) {
+  const cards = listServices(data, opts);
+  const projects = ((data && data.projects) || []).filter((p) => !p.hidden);
+  const key = (r) => String(r || '').toLowerCase();
+  const known = new Set(projects.map((p) => key(p.repo)));
+  const when = (c) => c.lastAt || c.addedAt || '';
+  const groups = projects.map((p) => {
+    const mine = cards.filter((c) => key(c.project) === key(p.repo));
+    const latest = mine.map(when).sort().pop() || p.addedAt || '';
+    return { project: p, cards: mine, latest, attention: mine.filter((c) => c.attention).length };
+  }).sort((a, b) => b.latest.localeCompare(a.latest));
+  const loose = cards.filter((c) => !c.project || !known.has(key(c.project)));
+  if (loose.length) groups.push({ project: null, cards: loose, latest: '', attention: loose.filter((c) => c.attention).length });
+  return groups;
+}
+
+/* 처음 쓰는 사람 — 연결한 프로젝트도, 등록한 서비스도(뺀 것 포함), 검사 기록도 없다 */
 export function isFirstRun(data) {
-  return !((data && data.services) || []).length && !((data && data.inspections) || []).length;
+  return !((data && data.services) || []).length && !((data && data.inspections) || []).length && !((data && data.projects) || []).length;
 }
 
 /* '3시간 전' 처럼 */
