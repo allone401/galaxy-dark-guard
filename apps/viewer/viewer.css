@@ -1311,3 +1311,20 @@ body.is-home > .appbar { position: sticky; top: 0; z-index: 5; }
 .gh-guide__copy { flex: none; height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--bg-neutral-weak-alpha); color: var(--fg-neutral-default); font: inherit; font-size: var(--font-label2-size); font-weight: var(--font-weight-semibold); cursor: pointer; }
 .gh-guide__copy:hover { background: var(--bg-neutral-subtle-alpha); }
 .gh-guide > .btn { justify-self: start; }
+
+/* 내 컴퓨터에서 저장소 찾기 */
+.local-offer { display: flex; align-items: center; gap: var(--space-16); margin-top: var(--space-8); padding: var(--space-16) var(--space-20); border-radius: var(--radius-card); background: var(--bg-brand-weak); }
+.local-offer > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.local-offer b { font-size: var(--font-label1-size); font-weight: var(--font-weight-semibold); }
+.local-offer span { font-size: var(--font-caption1-size); line-height: 1.5; color: var(--fg-neutral-subtle); }
+.local-offer .btn { flex: none; }
+.connect__note { margin: var(--space-8) 0 0; font-size: var(--font-label2-size); line-height: 1.6; color: var(--fg-neutral-subtle); }
+.connect__note b { color: var(--fg-neutral-default); font-weight: var(--font-weight-semibold); }
+.link-inline { padding: 0; border: 0; background: none; color: var(--fg-brand-default); font: inherit; font-weight: var(--font-weight-semibold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.repo-item__meta em.is-local { background: var(--bg-brand-weak); color: var(--fg-brand-default); }
+.connect__more { margin-top: var(--space-8); padding: 6px 0; border: 0; background: none; color: var(--fg-neutral-subtle); font: inherit; font-size: var(--font-label2-size); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.connect__more:hover { color: var(--fg-neutral-default); }
+@media (max-width: 560px) { .local-offer { flex-direction: column; align-items: stretch; } }
+.connect__msg.is-wait { padding: var(--space-12) var(--space-16); border-radius: var(--radius-control); background: var(--bg-cautionary-weak); color: var(--fg-neutral-default); line-height: 1.6; }
+.gh-guide__easy { margin: 0 0 var(--space-4); padding: var(--space-12) var(--space-16); border-radius: var(--radius-control); background: var(--bg-brand-weak); font-size: var(--font-label2-size); line-height: 1.6; color: var(--fg-neutral-default); }
+.gh-guide__easy code { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12.5px; }

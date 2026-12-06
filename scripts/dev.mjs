@@ -14,6 +14,12 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HOST = process.env.HOST || '127.0.0.1';
 const LOOPBACK = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
 const OPEN = process.argv.includes('--open');
+/* 실행 파일로 켤 때(--setup) — 웹 화면을 띄우기 전에 터미널에서 GitHub 연결을 확인하고 도와준다. 사람이 보는 창일 때만 */
+if (process.argv.includes('--setup') && process.stdin.isTTY && LOOPBACK) {
+  const { runGhSetup } = await import('./gh-setup.mjs');
+  const { recordsDir } = await import('./records-store.mjs');
+  await runGhSetup({ prefsDir: recordsDir() }).catch(() => {});
+}
 /* 내 컴퓨터에서만 열릴 때만 localhost · 사내 주소(개발 중인 화면)를 프록시로 열어 준다.
    다른 컴퓨터에서도 열리게 띄우면, 남이 이 서버를 거쳐 내부망을 들여다보지 못하게 막는다 */
 process.env.GDG_ALLOW_LOCAL ??= LOOPBACK ? '1' : '0';
@@ -28,6 +34,8 @@ const { createTeamSync } = await import('./team-sync.mjs');
 const sync = records ? createTeamSync({ dir: records.dir, records }) : null;
 const { createRepoFinder } = await import('./repo-links.mjs');
 const finder = records ? createRepoFinder() : null;   // 프로젝트 연결 — 저장소에서 배포 주소 찾기
+const { createLocalRepos } = await import('./local-repos.mjs');
+const local = records ? createLocalRepos() : null;   // gh 없이도 — 내 컴퓨터에 받아 둔 저장소 찾기(누를 때만)
 if (sync) sync.loadConfig().then((c) => { if (c.share && c.repo) sync.schedule(5000); }).catch(() => {});
 
 function openBrowser(url) {
@@ -90,7 +98,7 @@ const server = http.createServer(async (req, res) => {
   if (path === '/api/proxy') return proxy(req, res).catch((e) => { res.statusCode = 500; res.end(String(e)); });
   if (path.startsWith('/api/records')) {
     if (!records) { res.statusCode = 404; return res.end('not found'); }
-    return handleRecords(req, res, records, PORT, team, sync, finder).catch((e) => { res.statusCode = 500; res.end(String(e)); });
+    return handleRecords(req, res, records, PORT, team, sync, finder, local).catch((e) => { res.statusCode = 500; res.end(String(e)); });
   }
   for (const [prefix, dir] of MOUNTS) {
     if (!(path === prefix || path.startsWith(prefix))) continue;

@@ -130,4 +130,5 @@ async function getJson(path) {
   } catch (e) { return { ok: false, error: '서버에 연결하지 못했어요' }; }
 }
 export const listRepos = () => getJson('/api/records/repos');
-export const findRepoLinks = (repo) => getJson('/api/records/repo-links?repo=' + encodeURIComponent(repo));
+export const findRepoLinks = (repo, local = false) => getJson('/api/records/repo-links?repo=' + encodeURIComponent(repo) + (local ? '&local=1' : ''));
+export const findLocalRepos = (force = false) => getJson('/api/records/local-repos' + (force ? '?force=1' : ''));

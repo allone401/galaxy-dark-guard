@@ -12,7 +12,7 @@ if %NODE_MAJOR% LSS 20 goto oldnode
 
 echo Galaxy Dark Guard 를 켜요. 브라우저가 자동으로 열려요. 이 창을 닫으면 꺼져요.
 echo.
-node scripts\dev.mjs --open
+node scripts\dev.mjs --open --setup
 echo.
 pause
 exit /b 0

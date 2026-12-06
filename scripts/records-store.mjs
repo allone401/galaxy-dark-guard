@@ -110,7 +110,7 @@ function json(res, code, body) {
 }
 
 /* /api/records 길 — 처리했으면 true. team 이 있으면 팀 모아 보기 길도, finder 가 있으면 저장소 주소 찾기 길도 연다 */
-export async function handleRecords(req, res, store, port, team, sync, finder) {
+export async function handleRecords(req, res, store, port, team, sync, finder, local) {
   const path = new URL(req.url, 'http://x').pathname;
   if (!path.startsWith('/api/records')) return false;
   const bad = checkRecordsRequest(req, port);
@@ -135,10 +135,21 @@ export async function handleRecords(req, res, store, port, team, sync, finder) {
     return true;
   }
   /* 프로젝트 연결 — 이 계정이 쓸 수 있는 저장소 목록, 한 저장소에서 찾은 배포 주소 후보(읽기만) */
-  if (req.method === 'GET' && (path === '/api/records/repos' || path === '/api/records/repo-links')) {
+  if (req.method === 'GET' && (path === '/api/records/repos' || path === '/api/records/repo-links' || path === '/api/records/local-repos')) {
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (path === '/api/records/local-repos') {
+      if (!local) { json(res, 404, { error: '없는 길이에요' }); return true; }
+      json(res, 200, await local.list(q.get('force') === '1'));
+      return true;
+    }
     if (!finder) { json(res, 404, { error: '없는 길이에요' }); return true; }
     if (path === '/api/records/repos') json(res, 200, await finder.repos());
-    else json(res, 200, await finder.links(new URL(req.url, 'http://x').searchParams.get('repo') || ''));
+    else {
+      const repo = q.get('repo') || '';
+      /* 내 컴퓨터에서 찾은 저장소면 그 폴더도 — 경로는 화면이 아니라 서버가 찾은 목록에서 */
+      const localPath = q.get('local') === '1' && local ? local.pathOf(repo) : '';
+      json(res, 200, await finder.links(repo, { localPath }));
+    }
     return true;
   }
   if (req.method !== 'POST') { json(res, 405, { error: '지원하지 않는 요청이에요' }); return true; }

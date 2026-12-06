@@ -3,6 +3,9 @@
    ① 저장소 홈페이지 칸 ② GitHub 배포 기록(Vercel · Cloudflare Pages · Actions 가 남긴 것) ③ GitHub Pages
    ④ 저장소 파일(README · package.json · 워크플로 · hosts.json · CNAME · wrangler)에 적힌 주소
    GitHub 일은 이 컴퓨터에 로그인된 gh 로 한다(읽기만). 내 컴퓨터에서만 열린 서버일 때만 쓴다. */
+import { spawn } from 'node:child_process';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ghRunner, REPO_RE } from './team-sync.mjs';
 import { stackFromPackage } from '../apps/viewer/fix-prompt.js';
 
@@ -93,6 +96,85 @@ const GH_ERRORS = {
   other: 'GitHub 에서 읽지 못했어요'
 };
 const ghFail = (r, extra = {}) => { const code = ghCode(r); return { ok: false, code, error: GH_ERRORS[code], ...extra }; };
+
+/* 저장소 파일에서 주소 · 스택 — GitHub 에서 읽든 내 컴퓨터 폴더에서 읽든 같은 규칙 */
+const WANTED = [[/(^|\/)hosts\.json$/, 3], [/(^|\/)CNAME$/, 2], [/(^|\/)wrangler\.(toml|jsonc?)$/, 2], [/^README\.md$/i, 1], [/^package\.json$/, 1], [/^\.github\/workflows\/[^/]+\.ya?ml$/, 6], [/^[^/]+\/README\.md$/i, 2]];
+export function wantedFiles(paths) {
+  const out = [];
+  for (const [re, n] of WANTED) out.push(...paths.filter((p) => re.test(p)).slice(0, n));
+  return [...new Set(out)].slice(0, MAX_FILES);
+}
+async function fromFiles(paths, dirs, read) {
+  let pkg = null;
+  const fileLinks = [];
+  for (const path of wantedFiles(paths)) {
+    const text = await read(path);
+    if (text == null) continue;
+    const top = path.includes('/') && !path.startsWith('.') ? path.split('/')[0] : '';
+    if (/(^|\/)hosts\.json$/.test(path)) {
+      let j = null; try { j = JSON.parse(text); } catch (e) { /* 아니면 글로 */ }
+      for (const h of hostsFrom(j)) fileLinks.push({ ...h, source: 'file', note: path, folder: dirs.has(h.label) ? h.label : '', pick: true });
+      continue;
+    }
+    if (/(^|\/)CNAME$/.test(path)) {
+      const host = text.trim().split(/\s/)[0];
+      if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) fileLinks.push({ url: `https://${host}/`, label: top || '사이트', source: 'file', note: path, folder: top, pick: true });
+      continue;
+    }
+    if (path === 'package.json') {
+      try { pkg = JSON.parse(text); } catch (e) { pkg = null; }
+      if (pkg && typeof pkg.homepage === 'string' && /^https?:\/\//.test(pkg.homepage)) fileLinks.push({ url: pkg.homepage, label: 'package.json', source: 'file', note: 'package.json 의 homepage', pick: false });
+      continue;
+    }
+    for (const url of extractUrls(text)) fileLinks.push({ url, label: top || '', source: 'file', note: path, folder: top && dirs.has(top) ? top : '', pick: false });
+  }
+  return { fileLinks, pkg };
+}
+/* 내 컴퓨터의 저장소 폴더 파일 목록 — git 이 있으면 git ls-files(GitHub 의 파일 목록과 같다), 없으면 몇 단계만 훑는다 */
+export function gitFiles(root, bin = 'git') {
+  return new Promise((resolve) => {
+    let p;
+    try { p = spawn(bin, ['-C', root, 'ls-files', '-z'], { stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { resolve(null); return; }
+    let out = '';
+    const timer = setTimeout(() => p.kill(), 8000);
+    p.stdout.on('data', (c) => { if (out.length < 20e6) out += c; });
+    p.on('error', () => { clearTimeout(timer); resolve(null); });
+    p.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? out.split('\0').filter(Boolean) : null); });
+  });
+}
+async function localTree(root) {
+  const tracked = await gitFiles(root);
+  if (tracked) return { files: tracked, dirs: new Set(tracked.filter((p) => p.includes('/')).map((p) => p.split('/')[0])) };
+  return walkTree(root);
+}
+async function walkTree(root, { maxDepth = 4, maxEntries = 20000 } = {}) {
+  const files = [];
+  const dirs = new Set();
+  const queue = [['', 0]];
+  let n = 0;
+  while (queue.length && n < maxEntries) {
+    const [rel, depth] = queue.shift();
+    let entries;
+    try { entries = await readdir(join(root, rel), { withFileTypes: true }); } catch (e) { continue; }
+    for (const e of entries) {
+      if (++n > maxEntries) break;
+      const p = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (e.name === 'node_modules' || e.name === '.git' || (e.name.startsWith('.') && e.name !== '.github')) continue;
+        if (!rel) dirs.add(e.name);
+        if (depth < maxDepth) queue.push([p, depth + 1]);
+      } else if (e.isFile()) files.push(p);
+    }
+  }
+  return { files, dirs };
+}
+async function readSmall(path) {
+  try {
+    const st = await stat(path);
+    return st.size < 200000 ? await readFile(path, 'utf8') : null;
+  } catch (e) { return null; }
+}
+
 const json = (r) => { try { return JSON.parse(r.stdout); } catch (e) { return null; } };
 const ymd = (s) => String(s || '').slice(0, 10);
 
@@ -115,14 +197,29 @@ export function createRepoFinder({ run = ghRunner(), now = () => Date.now() } = 
     return { ok: true, repos: list };
   }
 
-  async function links(repoRaw) {
+  /* GitHub 에 연결하지 못했을 때 — 내 컴퓨터에 받아 둔 저장소 폴더의 파일로만 찾는다(배포 기록 · 홈페이지 칸은 못 본다) */
+  async function localLinks(repo, root, why) {
+    const { files, dirs } = await localTree(root);
+    const { fileLinks, pkg } = await fromFiles(files, dirs, (p) => readSmall(join(root, ...p.split('/'))));
+    return {
+      ok: true,
+      source: 'local',
+      code: why.code,
+      repo,
+      stack: pkg ? stackFromPackage(pkg) : { id: 'vanilla', name: '바닐라 HTML · CSS · JS', why: '맨 위에 package.json 이 없어요' },
+      folders: [...dirs].filter((d) => !d.startsWith('.')).slice(0, 40),
+      links: mergeLinks(fileLinks)
+    };
+  }
+
+  async function links(repoRaw, { localPath = '' } = {}) {
     const repo = String(repoRaw || '');
     if (!REPO_RE.test(repo) || repo.includes('..')) return { ok: false, error: '저장소 이름이 올바르지 않아요(예: my-org/my-app)' };
     const hit = cache.get(repo.toLowerCase());
     if (hit && now() - hit.at < CACHE_MS) return hit.value;
 
     const info = await api(`repos/${repo}`);
-    if (info.code !== 0) return ghFail(info);
+    if (info.code !== 0) return localPath ? localLinks(repo, localPath, ghFail(info)) : ghFail(info);
     const meta = json(info) || {};
     const branch = meta.default_branch || 'HEAD';
     const found = [];
@@ -160,42 +257,12 @@ export function createRepoFinder({ run = ghRunner(), now = () => Date.now() } = 
     /* ④ 저장소 파일 */
     const tree = await api(`repos/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`);
     const items = ((tree.code === 0 && json(tree)) || {}).tree || [];
-    const files = items.filter((t) => t.type === 'blob' && (t.size || 0) < 200000);
+    const files = items.filter((t) => t.type === 'blob' && (t.size || 0) < 200000).map((t) => t.path);
     const dirs = new Set(items.filter((t) => t.type === 'tree' && !t.path.includes('/')).map((t) => t.path));
-    const pick = (re, n) => files.filter((t) => re.test(t.path)).slice(0, n).map((t) => t.path);
-    const wanted = [...new Set([
-      ...pick(/(^|\/)hosts\.json$/, 3),
-      ...pick(/(^|\/)CNAME$/, 2),
-      ...pick(/(^|\/)wrangler\.(toml|jsonc?)$/, 2),
-      ...pick(/^README\.md$/i, 1),
-      ...pick(/^package\.json$/, 1),
-      ...pick(/^\.github\/workflows\/[^/]+\.ya?ml$/, 6),
-      ...pick(/^[^/]+\/README\.md$/i, 2)
-    ])].slice(0, MAX_FILES);
-    let pkg = null;
-    const fileLinks = [];
-    for (const path of wanted) {
+    const { fileLinks, pkg } = await fromFiles(files, dirs, async (path) => {
       const r = await api(`repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(branch)}`, true);
-      if (r.code !== 0) continue;
-      const text = r.stdout;
-      const top = path.includes('/') && !path.startsWith('.') ? path.split('/')[0] : '';
-      if (/(^|\/)hosts\.json$/.test(path)) {
-        let j = null; try { j = JSON.parse(text); } catch (e) { /* 아니면 글로 */ }
-        for (const h of hostsFrom(j)) fileLinks.push({ ...h, source: 'file', note: path, folder: dirs.has(h.label) ? h.label : '', pick: true });
-        continue;
-      }
-      if (/(^|\/)CNAME$/.test(path)) {
-        const host = text.trim().split(/\s/)[0];
-        if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) fileLinks.push({ url: `https://${host}/`, label: top || '사이트', source: 'file', note: path, folder: top, pick: true });
-        continue;
-      }
-      if (path === 'package.json') {
-        try { pkg = JSON.parse(text); } catch (e) { pkg = null; }
-        if (pkg && typeof pkg.homepage === 'string' && /^https?:\/\//.test(pkg.homepage)) fileLinks.push({ url: pkg.homepage, label: 'package.json', source: 'file', note: 'package.json 의 homepage', pick: false });
-        continue;
-      }
-      for (const url of extractUrls(text)) fileLinks.push({ url, label: top || '', source: 'file', note: path, folder: top && dirs.has(top) ? top : '', pick: false });
-    }
+      return r.code === 0 ? r.stdout : null;
+    });
     found.push(...fileLinks);
 
     const stack = pkg ? stackFromPackage(pkg) : { id: 'vanilla', name: '바닐라 HTML · CSS · JS', why: '맨 위에 package.json 이 없어요' };

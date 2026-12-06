@@ -1,6 +1,6 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
-import { openRecords, newId, listRepos, findRepoLinks } from './records.js';
+import { openRecords, newId, listRepos, findRepoLinks, findLocalRepos } from './records.js';
 import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf, cleanRepo, cleanFolder, findProject } from './records-core.js';
 import { groupServices, isFirstRun, ago, summaryLine, STATUS } from './services.js';
 
@@ -1310,6 +1310,7 @@ const repoShort = (r) => String(r).split('/')[1] || r;
 const GENERIC_LABEL = /^(홈페이지|production|prod|preview|staging|github pages|package\.json|사이트|)$/i;
 /* GitHub CLI(gh) 가 없거나 로그인 전 — 팀원이 처음 열면 보통 여기서 시작한다. 한 번만 하면 되는 두 단계를 보여 준다 */
 const NEEDS_GH = new Set(['no-gh', 'no-login']);
+const FOLDER_KO = { Documents: '문서', Desktop: '바탕화면', Downloads: '다운로드' };
 const IS_WIN = /Win/i.test(navigator.platform || navigator.userAgent || '');
 function ghGuideHtml(code) {
   const install = IS_WIN ? 'winget install --id GitHub.cli' : 'brew install gh';
@@ -1325,12 +1326,13 @@ function ghGuideHtml(code) {
         ${step(installed, '터미널에서 설치', install, IS_WIN ? '설치 뒤 터미널을 새로 열어 주세요' : `Homebrew 가 없으면 <a href="https://cli.github.com" target="_blank" rel="noopener">cli.github.com</a> 에서 설치 파일을 받아요`)}
         ${step(false, '로그인', 'gh auth login', 'GitHub.com → HTTPS → Login with a web browser 순서로 고르면 브라우저에서 로그인돼요')}
       </ol>
+      <p class="gh-guide__easy">더 쉬운 방법 — 이 창을 닫고 실행 파일(<code>${IS_WIN ? 'start-windows.bat' : 'start-mac.command'}</code>)로 다시 켜면 터미널이 설치 · 로그인을 차례로 물어보고 도와줘요.</p>
       <button type="button" class="btn btn--outline btn--secondary btn--md" data-act="recheck">다 했어요 · 다시 확인</button>
     </div>`;
 }
 const SOURCE_NAME = { homepage: '저장소 홈페이지', deploy: '배포 기록', pages: 'GitHub Pages', file: '저장소 파일', manual: '직접 넣음' };
 function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
-  const st = { stage: 'repo', repos: null, reposError: '', reposCode: '', loadingRepos: false, filter: '', repo: '', name: '', loading: false, result: null, linkCode: '', error: '', checked: new Set(), extra: [] };
+  const st = { stage: 'repo', repos: null, reposError: '', reposCode: '', loadingRepos: false, local: null, scanningLocal: false, showGuide: false, filter: '', repo: '', name: '', loading: false, result: null, linkCode: '', error: '', checked: new Set(), extra: [] };
   let seq = 0;
   const H = setup ? 'h1' : 'h2';
   const projectIn = (repo) => records && findProject(records.data, repo);
@@ -1353,6 +1355,32 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
     st.reposCode = r.ok ? '' : r.code || '';
     renderList();
   }
+  /* 내 컴퓨터에 받아 둔 저장소 — 누를 때만 훑는다 */
+  async function scanLocal(force = false) {
+    if (st.scanningLocal) return;
+    st.scanningLocal = true;
+    renderList();
+    const r = await findLocalRepos(force);
+    st.scanningLocal = false;
+    st.local = r.ok ? r.repos : [];
+    st.localWaiting = r.ok ? r.waiting || [] : [];
+    renderList();
+    const i = root.querySelector('.connect__search input');
+    if (i) i.focus();
+  }
+  const hasLocal = (repo) => Boolean(st.local && st.local.some((x) => x.repo.toLowerCase() === String(repo).toLowerCase()));
+  /* GitHub 목록 + 내 컴퓨터 목록 — 같은 저장소는 하나로, 받아 둔 폴더 이름을 붙인다 */
+  function repoEntries() {
+    const map = new Map();
+    for (const r of st.repos || []) map.set(r.repo.toLowerCase(), { ...r, folders: [] });
+    for (const l of st.local || []) {
+      const k = l.repo.toLowerCase();
+      const e = map.get(k) || { repo: l.repo, localOnly: true, folders: [] };
+      if (!e.folders.includes(l.folder)) e.folders.push(l.folder);
+      map.set(k, e);
+    }
+    return [...map.values()];
+  }
   function open(repo = '') {
     st.error = '';
     if (repo) { pickRepo(repo); return; }
@@ -1367,7 +1395,7 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
     Object.assign(st, { stage: 'links', repo, name: old && old.name ? old.name : '', loading: true, result: null, linkCode: '', error: '', checked: new Set(), extra: [] });
     render();
     const my = ++seq;
-    const r = await findRepoLinks(repo);
+    const r = await findRepoLinks(repo, hasLocal(repo));
     if (my !== seq || st.stage !== 'links') return;
     st.loading = false;
     if (r.ok) {
@@ -1417,21 +1445,46 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
 
   function repoListHtml() {
     if (st.loadingRepos) return '<p class="connect__msg">이 컴퓨터의 GitHub 계정으로 저장소 목록을 불러오는 중…</p>';
-    if (NEEDS_GH.has(st.reposCode)) return ghGuideHtml(st.reposCode) + `<p class="connect__msg">지금은 위 칸에 owner/name 을 적${setup ? '거나, 아래 \'저장소 없이 주소만 넣을게요\'로 시작해' : '어'}도 돼요.</p>`;
-    if (st.repos && !st.repos.length && !st.reposError) return '<p class="connect__msg">이 GitHub 계정으로 쓸 수 있는 저장소가 없어요. 저장소 관리자에게 초대를 받거나, 위 칸에 owner/name 을 적어 주세요.</p>';
+    const needGh = NEEDS_GH.has(st.reposCode);
+    let head = '';
+    if (needGh && !st.local) {
+      head = `<div class="local-offer">
+          <div><b>GitHub 연결 없이 바로 시작하기</b><span>이 컴퓨터에 받아 둔 저장소 폴더(문서 · 바탕화면 · GitHub 폴더 등)에서 찾아요. 처음 한 번 컴퓨터가 폴더 접근을 물어볼 수 있어요.</span></div>
+          <button type="button" class="btn btn--solid btn--accent btn--md" data-act="local"${st.scanningLocal ? ' disabled' : ''}>${st.scanningLocal ? '찾는 중…' : '내 컴퓨터에서 찾기'}</button>
+        </div>` + ghGuideHtml(st.reposCode);
+    } else if (needGh) {
+      head = `<p class="connect__note">GitHub 에 연결하지 않아 <b>내 컴퓨터에 받아 둔 저장소</b>만 보여요. 배포 기록까지 찾으려면 <button type="button" class="link-inline" data-act="guide">GitHub 연결</button>을 해 주세요.</p>${st.showGuide ? ghGuideHtml(st.reposCode) : ''}`;
+    }
+    if (st.scanningLocal && st.local === null && !needGh) return head + '<p class="connect__msg">내 컴퓨터에서 저장소 폴더를 찾는 중…</p>';
     const f = st.filter.trim().toLowerCase();
-    const list = (st.repos || []).filter((r) => !f || r.repo.toLowerCase().includes(f)).slice(0, 40);
+    const all = repoEntries();
+    const list = all.filter((r) => !f || r.repo.toLowerCase().includes(f) || r.folders.some((x) => x.toLowerCase().includes(f))).slice(0, 40);
     const typed = cleanRepo(st.filter);
-    const extra = typed && !list.some((r) => r.repo.toLowerCase() === typed.toLowerCase())
+    const extra = typed && !all.some((r) => r.repo.toLowerCase() === typed.toLowerCase())
       ? `<li><button type="button" class="repo-item" data-repo="${esc(typed)}"><svg class="icon" aria-hidden="true"><use href="#i-repo"/></svg><span class="repo-item__name"><b>${esc(repoShort(typed))}</b><span>${esc(typed.split('/')[0])} · 직접 적은 저장소</span></span></button></li>` : '';
-    const items = list.map((r) => `<li><button type="button" class="repo-item" data-repo="${esc(r.repo)}">
-        <svg class="icon" aria-hidden="true"><use href="#i-repo"/></svg>
-        <span class="repo-item__name"><b>${esc(repoShort(r.repo))}</b><span>${esc(r.repo.split('/')[0])}${r.description ? ' · ' + esc(r.description) : ''}</span></span>
-        <span class="repo-item__meta">${connected(r.repo) ? '<em>연결됨</em>' : ''}${r.private ? '비공개' : '공개'}${r.pushedAt ? ' · ' + esc(ago(r.pushedAt)) : ''}</span>
-      </button></li>`).join('');
-    const err = st.reposError ? `<p class="connect__msg is-bad">${esc(st.reposError)}. 위 칸에 owner/name 이나 GitHub 주소를 직접 적어도 돼요.</p>` : '';
-    const none = !items && !extra && st.repos && st.repos.length && f ? '<p class="connect__msg">맞는 저장소가 없어요. owner/name 으로 적으면 바로 연결할 수 있어요.</p>' : '';
-    return err + none + (items || extra ? `<ul class="repo-list">${extra}${items}</ul>` : '');
+    const items = list.map((r) => {
+      const sub = [r.repo.split('/')[0], r.localOnly && r.folders.length ? `폴더 ${r.folders.join(', ')}` : r.description || ''].filter(Boolean).join(' · ');
+      const meta = [connected(r.repo) ? '<em>연결됨</em>' : '', r.folders.length ? '<em class="is-local">내 컴퓨터</em>' : '',
+        r.localOnly ? '' : esc((r.private ? '비공개' : '공개') + (r.pushedAt ? ' · ' + ago(r.pushedAt) : ''))].join('');
+      return `<li><button type="button" class="repo-item" data-repo="${esc(r.repo)}">
+          <svg class="icon" aria-hidden="true"><use href="#i-repo"/></svg>
+          <span class="repo-item__name"><b>${esc(repoShort(r.repo))}</b><span>${esc(sub)}</span></span>
+          <span class="repo-item__meta">${meta}</span>
+        </button></li>`;
+    }).join('');
+    const msgs = [];
+    if (st.reposError && !needGh) msgs.push(`<p class="connect__msg is-bad">${esc(st.reposError)}. 위 칸에 owner/name 이나 GitHub 주소를 직접 적어도 돼요.</p>`);
+    if (!needGh && st.repos && !st.repos.length && !st.reposError && !(st.local && st.local.length)) msgs.push('<p class="connect__msg">이 GitHub 계정으로 쓸 수 있는 저장소가 없어요. 저장소 관리자에게 초대를 받거나, 위 칸에 owner/name 을 적어 주세요.</p>');
+    if (st.localWaiting && st.localWaiting.length) {
+      const names = st.localWaiting.map((n) => FOLDER_KO[n] || n).join(' · ');
+      msgs.push(`<p class="connect__msg is-wait">컴퓨터가 <b>${esc(names)}</b> 폴더에 접근해도 되는지 묻고 있어서 그 폴더는 건너뛰었어요. 화면에 뜬 창에서 허용한 뒤 <button type="button" class="link-inline" data-act="local">다시 찾기</button>를 눌러 주세요.</p>`);
+    }
+    if (st.local && !st.local.length && needGh && !(st.localWaiting && st.localWaiting.length)) msgs.push('<p class="connect__msg">내 컴퓨터의 문서 · 바탕화면 · GitHub 폴더에서 저장소를 찾지 못했어요. 위 칸에 owner/name 을 적거나 GitHub 에 연결해 주세요.</p>');
+    if (f && !items && !extra && all.length) msgs.push('<p class="connect__msg">맞는 저장소가 없어요. owner/name 으로 적으면 바로 연결할 수 있어요.</p>');
+    if (needGh && !st.local) msgs.push(`<p class="connect__msg">위 칸에 owner/name 을 적${setup ? '거나, 아래 \'저장소 없이 주소만 넣을게요\'로 시작해' : '어'}도 돼요.</p>`);
+    const more = !needGh && st.repos && st.local === null
+      ? `<button type="button" class="connect__more" data-act="local"${st.scanningLocal ? ' disabled' : ''}>${st.scanningLocal ? '내 컴퓨터에서 찾는 중…' : '목록에 없나요? 내 컴퓨터에 받아 둔 저장소에서 찾기'}</button>` : '';
+    return head + msgs.join('') + (items || extra ? `<ul class="repo-list">${extra}${items}</ul>` : '') + more;
   }
   function renderList() {
     const el = root.querySelector('.connect__repos');
@@ -1490,6 +1543,7 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
         <p class="setup__lead">${st.loading || (st.result && st.result.links.length)
           ? `<b>${esc(st.repo)}</b>에서 찾은 주소예요. 갤럭시 폰에서 여는 화면을 골라 주세요.`
           : `<b>${esc(st.repo)}</b>에 묶을 주소를 넣어 주세요. 갤럭시 폰에서 여는 화면이면 돼요.`}</p>
+        ${st.result && st.result.source === 'local' ? `<p class="connect__note">GitHub 에 연결하지 않아 <b>내 컴퓨터에 받아 둔 폴더</b>의 파일(README · hosts.json · 워크플로 등)에서 찾았어요. 그 폴더에 지금 열려 있는 브랜치 기준이에요. GitHub 에 연결하면 기본 브랜치 · 배포 기록 · 홈페이지 칸으로 찾아요.</p>` : ''}
         <div class="connect__proj">
           <label class="connect__name"><span>프로젝트 이름</span><span class="field"><input type="text" maxlength="40" value="${esc(st.name)}" placeholder="${esc(repoShort(st.repo))}"></span></label>
           ${stack ? `<p class="connect__stack"><span>스택</span><b>${esc(stack.name)}</b><small>${esc(stack.why || '')}</small></p>` : ''}
@@ -1531,6 +1585,8 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
     else if (act === 'repo') { st.stage = 'repo'; st.error = ''; seq++; render(); loadRepos(); }
     else if (act === 'save') save();
     else if (act === 'recheck') { Object.assign(st, { repos: null, reposError: '', reposCode: '' }); loadRepos(); }
+    else if (act === 'local') scanLocal(st.local !== null);
+    else if (act === 'guide') { st.showGuide = !st.showGuide; renderList(); }
     else if (act === 'copy') {
       navigator.clipboard.writeText(b.dataset.copy || '').then(() => { b.textContent = '복사됨'; setTimeout(() => { b.textContent = '복사'; }, 1500); }).catch(() => {});
     }

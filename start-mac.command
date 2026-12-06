@@ -1,6 +1,6 @@
 #!/bin/bash
 # Galaxy Dark Guard — Mac에서 더블클릭으로 켜기
-# 브라우저가 자동으로 열려요. 이 창을 닫으면 꺼져요.
+# GitHub 연결(처음 한 번)을 확인한 뒤 브라우저가 자동으로 열려요. 이 창을 닫으면 꺼져요.
 
 cd "$(dirname "$0")" || exit 1
 
@@ -34,5 +34,5 @@ fi
 
 echo "Galaxy Dark Guard 를 켜요."
 echo
-node scripts/dev.mjs --open
+node scripts/dev.mjs --open --setup
 pause_and_exit $?
