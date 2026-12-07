@@ -1,7 +1,8 @@
 /* 검사 기록을 내 컴퓨터 파일(~/.galaxy-dark-guard/records.json)에 쌓는다.
    서버(dev.mjs)가 /api/records 로 열어 주고, 내 컴퓨터에서만 열린 서버일 때만 켜진다. */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { emptyRecords, normalizeRecords, upsertInspection, upsertVerdict, upsertService, upsertProject, emptyTeam, normalizeTeam, upsertMember, removeMember } from '../apps/viewer/records-core.js';
 
@@ -119,6 +120,12 @@ export async function handleRecords(req, res, store, port, team, sync, finder, l
   if (req.method === 'GET' && path === '/api/records') {
     const data = await store.read();
     json(res, 200, { where: store.file, ...data });
+    return true;
+  }
+  /* 이 도구가 놓인 곳 — 수정 요청서에 전 · 후 비교 캡처 명령(node "<여기>/scripts/shots.mjs")을 적는다 */
+  if (req.method === 'GET' && path === '/api/records/tool') {
+    const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+    json(res, 200, { ok: true, root, shots: `node "${join(root, 'scripts', 'shots.mjs')}"` });
     return true;
   }
   if (req.method === 'GET' && path === '/api/records/team') {

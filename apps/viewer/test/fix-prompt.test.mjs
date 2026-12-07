@@ -132,3 +132,10 @@ test('저장소에 올리기 — 기본 브랜치에 바로 커밋하지 않고 
   assert.match(step, /커밋까지만 하고/);
   assert.ok(t.indexOf('## 4. 확인') < t.indexOf('## 5. 저장소에 올리기'));
 });
+
+test('전 · 후 비교 그림 — 캡처 명령에 사이트 · 저장소 · 브랜치를 채우고, 그림은 커밋하지 않게', () => {
+  const t = buildFixPrompt({ ...report, shots: 'node "/opt/gdg/scripts/shots.mjs"' });
+  assert.match(t, /`node "\/opt\/gdg\/scripts\/shots\.mjs" --before https:\/\/example\.com\/ --after <1의 주소> --report <2의 파일> --upload my-org\/example --folder gdg\/galaxy-dark-20261130`/);
+  assert.match(t, /그림 파일은 이 브랜치에 커밋하지 않아요/);
+  assert.match(buildFixPrompt(report), /<Galaxy Dark Guard 폴더>\/scripts\/shots\.mjs/);   // 경로를 모르면 자리 표시
+});

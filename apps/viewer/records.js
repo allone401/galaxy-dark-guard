@@ -132,3 +132,4 @@ async function getJson(path) {
 export const listRepos = () => getJson('/api/records/repos');
 export const findRepoLinks = (repo, local = false) => getJson('/api/records/repo-links?repo=' + encodeURIComponent(repo) + (local ? '&local=1' : ''));
 export const findLocalRepos = (force = false) => getJson('/api/records/local-repos' + (force ? '?force=1' : ''));
+export const toolInfo = () => getJson('/api/records/tool');

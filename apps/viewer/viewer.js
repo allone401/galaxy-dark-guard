@@ -1,6 +1,6 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
-import { openRecords, newId, listRepos, findRepoLinks, findLocalRepos } from './records.js';
+import { openRecords, newId, listRepos, findRepoLinks, findLocalRepos, toolInfo } from './records.js';
 import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf, cleanRepo, cleanFolder, findProject } from './records-core.js';
 import { groupServices, isFirstRun, ago, summaryLine, STATUS, looksLike } from './services.js';
 import { summarizeScan } from './scan-summary.js';
@@ -804,9 +804,13 @@ $('#basket-clear').addEventListener('click', () => {
 
 /* 수정 요청 창 */
 const dialog = $('#fix-dialog');
+/* 전 · 후 비교 캡처 명령 — 내 컴퓨터 서버면 이 도구의 경로를 알아 둔다(수정 요청서에 적는다) */
+let shotsCmd = '';
+toolInfo().then((t) => { if (t && t.ok && t.shots) shotsCmd = t.shots; });
 function report() {
   const viewer = location.origin + location.pathname + '?url=' + encodeURIComponent(state.url);
   return {
+    shots: shotsCmd,
     site: state.url,
     viewer: /^https?:\/\/(localhost|127\.0\.0\.1)/.test(location.origin) ? '' : viewer,   // 내 컴퓨터 주소는 팀원이 못 연다
     hasRuntime: state.via === 'lib',

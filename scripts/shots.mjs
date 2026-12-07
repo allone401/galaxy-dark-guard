@@ -1,0 +1,248 @@
+#!/usr/bin/env node
+/* 전 · 후 비교 캡처 — PR 에 "어디가 어떻게 대응됐는지" 그림으로 붙이려고.
+   비교 뷰어를 크롬(헤드리스)으로 열어 갤럭시 '어둡게 보기' 칸만 찍고, 대응 전(지금 배포본) · 대응 후(고친 코드)를 나란히 붙인다.
+   빨간 테두리 = 어둡게 눌리는 요소, 초록 테두리 = 대응으로 지킨 요소(뷰어의 위험 표시 · 바뀐 곳 표시 그대로).
+
+   node scripts/shots.mjs --before <지금 배포본 주소> --after <고친 코드를 띄운 주소> [옵션]
+     --report <파일>     수정 요청서(.md) — 담은 화면의 주소마다 찍는다(없으면 시작 주소 한 장)
+     --out <폴더>        그림을 둘 곳(기본: 임시 폴더 — 프로젝트 폴더에 그림이 남아 커밋되지 않게)
+     --upload <owner/repo> --folder <이름>
+                         그 저장소의 gdg-shots 브랜치(그림 전용, main 과 섞이지 않음)에 올리고 PR 본문용 마크다운을 낸다
+   크롬 · 엣지 · 크로미움 중 하나가 있어야 해요(CHROME_PATH 로 직접 정할 수도 있어요). */
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import net from 'node:net';
+import { fileURLToPath } from 'node:url';
+import { parseFixReport } from '../apps/viewer/fix-prompt.js';
+import { ghRunner, REPO_RE } from './team-sync.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+export const SHOTS_BRANCH = 'gdg-shots';
+const MAX_SCREENS = 6;
+
+/* ── 인자 ── */
+export function parseArgs(argv) {
+  const o = { out: '' };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const v = argv[i + 1];
+    if (k === '--before') { o.before = v; i++; }
+    else if (k === '--after') { o.after = v; i++; }
+    else if (k === '--report') { o.report = v; i++; }
+    else if (k === '--out') { o.out = v; i++; }
+    else if (k === '--upload') { o.upload = v; i++; }
+    else if (k === '--folder') { o.folder = v; i++; }
+    else if (k === '--help' || k === '-h') o.help = true;
+  }
+  return o;
+}
+
+/* 찍을 화면 — 요청서에 담긴 화면의 주소(경로 + 해시)를 대응 전 · 후 주소에 똑같이 붙인다. 같은 주소는 한 번 */
+export function plannedShots({ before, after, report }) {
+  const base = (u) => new URL(u);
+  const shots = [];
+  const seen = new Set();
+  const screens = (report && report.screens) || [];
+  for (const s of screens) {
+    if (s.common || !s.href) continue;
+    let rel;
+    try { const u = new URL(s.href); rel = u.pathname + u.search + u.hash; } catch (e) { continue; }
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    const join2 = (b) => { const u = base(b); const r = new URL(rel, u.origin); return r.href; };
+    shots.push({ heading: s.heading || rel, before: join2(before), after: join2(after) });
+    if (shots.length >= MAX_SCREENS) break;
+  }
+  if (!shots.length) shots.push({ heading: (screens[0] && screens[0].heading) || '첫 화면', before: base(before).href, after: base(after).href });
+  /* 숨은 화면(모달 · 단계 화면)은 주소로 열 수 없어 찍지 못한다 — PR 에 밝힌다 */
+  const hidden = screens.filter((s) => !s.common && s.key && String(s.key).startsWith('scan:')).map((s) => s.heading).filter(Boolean);
+  return { shots, hidden: [...new Set(hidden)] };
+}
+
+/* PR 본문에 붙일 마크다운 */
+export function shotsMarkdown({ repo, folder, files, hidden = [] }) {
+  const url = (f) => `https://github.com/${repo}/blob/${SHOTS_BRANCH}/${folder}/${f.name}?raw=true`;
+  const L = ['## 전 · 후 비교 (갤럭시 어둡게 보기 · 시뮬레이터)', '', '빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = 대응으로 지킨 요소. 왼쪽은 지금 배포본, 오른쪽은 이 PR 이에요.', ''];
+  for (const f of files) L.push(`**${f.heading}**`, '', `![${f.heading} — 대응 전 · 후](${url(f)})`, '');
+  if (hidden.length) L.push(`숨은 화면(${hidden.join(' · ')})은 주소로 바로 열 수 없어 찍지 못했어요.`, '');
+  L.push('> 시뮬레이터로 그린 근사 화면이에요. 최종 확인은 갤럭시 실기기(어둡게 보기 켬)로 해 주세요.');
+  return L.join('\n');
+}
+
+/* ── 크롬 찾기 ── */
+export function chromeCandidates(platform = process.platform, env = process.env) {
+  if (env.CHROME_PATH) return [env.CHROME_PATH];
+  if (platform === 'darwin') return ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Chromium.app/Contents/MacOS/Chromium'];
+  if (platform === 'win32') {
+    const pf = env.ProgramFiles || 'C:\\Program Files', pf86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', la = env.LOCALAPPDATA || '';
+    return [join(pf, 'Google/Chrome/Application/chrome.exe'), join(pf86, 'Google/Chrome/Application/chrome.exe'), join(la, 'Google/Chrome/Application/chrome.exe'), join(pf86, 'Microsoft/Edge/Application/msedge.exe')];
+  }
+  return ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'];
+}
+
+/* ── 크롬 개발자 도구 연결(파이프) — 따로 깔 것 없이 Node 20 에서도 돈다 ── */
+function openChrome(bin, profile) {
+  const p = spawn(bin, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--remote-debugging-pipe', 'about:blank'],
+    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
+  const toChrome = p.stdio[3], fromChrome = p.stdio[4];
+  let id = 0, buf = '';
+  const pending = new Map();
+  fromChrome.on('data', (c) => {
+    buf += c;
+    let i;
+    while ((i = buf.indexOf('\0')) >= 0) {
+      const msg = JSON.parse(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+      if (msg.id && pending.has(msg.id)) { const { ok, no } = pending.get(msg.id); pending.delete(msg.id); msg.error ? no(new Error(msg.error.message)) : ok(msg.result); }
+    }
+  });
+  const send = (method, params = {}, sessionId) => new Promise((ok, no) => {
+    const n = ++id;
+    pending.set(n, { ok, no });
+    toChrome.write(JSON.stringify({ id: n, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0');
+  });
+  return { proc: p, send, close: () => { try { p.kill(); } catch (e) { /* 이미 꺼짐 */ } } };
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)); }); });
+
+/* 비교 뷰어 서버 — 내 기록을 건드리지 않게 빈 임시 폴더로 */
+async function startViewer(home) {
+  const port = await freePort();
+  const p = spawn(process.execPath, [join(ROOT, 'scripts/dev.mjs')], { env: { ...process.env, PORT: String(port), GDG_HOME: home, GDG_ALLOW_LOCAL: '1' }, stdio: 'ignore' });
+  for (let i = 0; i < 50; i++) {
+    try { const r = await fetch(`http://localhost:${port}/`); if (r.ok) return { port, stop: () => p.kill() }; } catch (e) { /* 켜지는 중 */ }
+    await sleep(200);
+  }
+  p.kill();
+  throw new Error('비교 뷰어를 켜지 못했어요');
+}
+
+/* 한 주소의 갤럭시 칸 찍기 — '대응 후' 보기(사이트의 삼성 대응이 켜진 상태)로, 위험 · 바뀐 곳 표시를 켠 채 */
+async function shootGalaxy(cdp, sessionId, viewerUrl, target) {
+  const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
+  await cdp.send('Page.navigate', { url: `${viewerUrl}/?url=${encodeURIComponent(target)}` }, sessionId);
+  const ready = await ev(`(async () => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      const b = document.querySelector('#scan-all');
+      if (b && !b.disabled) return true;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    return false;
+  })()`);
+  if (!ready) throw new Error(`${target} 를 열지 못했어요(30초)`);
+  await ev(`document.querySelector('[data-view="after"]').click(); true`);
+  await sleep(3500);   // 늦게 뜨는 그림 · 다시 재기
+  const rect = await ev(`(() => { const el = document.querySelector('.device--galaxy .device__body') || document.querySelector('.device--galaxy'); const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...rect, scale: 1 } }, sessionId);
+  return Buffer.from(shot.data, 'base64');
+}
+
+/* 두 장을 나란히 — 같은 크롬에서 작은 HTML 을 그려 찍는다 */
+async function compose(cdp, sessionId, { heading, site, before, after }) {
+  const b64 = (buf) => 'data:image/png;base64,' + buf.toString('base64');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const html = `<!doctype html><meta charset="utf-8"><style>
+    body{margin:0;background:#0F1218} #card{display:inline-block;padding:28px 32px 24px;background:#0F1218;color:#EDF0F6;font:15px/1.5 -apple-system,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif}
+    h1{margin:0 0 4px;font-size:20px} p{margin:0 0 20px;color:#AEB5C4;font-size:13px}
+    .row{display:flex;gap:28px;align-items:flex-start} figure{margin:0;text-align:center}
+    figcaption{margin:0 0 10px;font-weight:600} figcaption span{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:6px;font-size:12px}
+    .b span{background:#3A1D22;color:#FF9AA2} .a span{background:#14331F;color:#7EE2A0} img{display:block;height:780px}
+    .legend{margin-top:16px;color:#8890A0;font-size:12px}</style>
+    <div id="card"><h1>${esc(heading)}</h1><p>${esc(site)} · 갤럭시 삼성 인터넷 '어둡게 보기' 시뮬레이터</p>
+    <div class="row"><figure class="b"><figcaption>대응 전<span>지금 배포본</span></figcaption><img src="${b64(before)}"></figure>
+    <figure class="a"><figcaption>대응 후<span>이 PR</span></figcaption><img src="${b64(after)}"></figure></div>
+    <p class="legend">빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = 대응으로 지킨 요소 · 최종 확인은 실기기로</p></div>`;
+  await cdp.send('Page.navigate', { url: 'data:text/html;charset=utf-8,' + encodeURIComponent(html) }, sessionId);
+  await sleep(600);
+  /* 내용 상자만큼만 — 화면 크기대로 찍으면 오른쪽 · 아래에 빈 자리가 남는다 */
+  const box = (await cdp.send('Runtime.evaluate', { expression: '(() => { const r = document.getElementById("card").getBoundingClientRect(); return { w: Math.ceil(r.width), h: Math.ceil(r.height) }; })()', returnByValue: true }, sessionId)).result.value;
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: box.w, height: box.h, scale: 1 }, captureBeyondViewport: true }, sessionId);
+  return Buffer.from(shot.data, 'base64');
+}
+
+/* ── gdg-shots 브랜치에 올리기 — 그림만 담는 브랜치라 main · PR 의 바뀐 파일에 섞이지 않는다 ── */
+export async function uploadShots({ repo, folder, files, run = ghRunner() }) {
+  if (!REPO_RE.test(repo)) throw new Error('저장소 이름이 올바르지 않아요(owner/name)');
+  const api = (args, input) => run(['api', ...args], input === undefined ? undefined : JSON.stringify(input));
+  const ref = await api([`repos/${repo}/git/ref/heads/${SHOTS_BRANCH}`]);
+  if (ref.code !== 0) {
+    if (!/HTTP 404|Not Found/i.test(ref.stderr)) throw new Error('GitHub 에 연결하지 못했어요 — gh auth login 을 확인해 주세요');
+    /* 처음이면 아무 이력 없는 브랜치를 만든다(설명 파일 하나) */
+    const readme = '# gdg-shots\n\nGalaxy Dark Guard 가 PR 마다 올리는 전 · 후 비교 그림이에요. 앱 코드와 섞이지 않게 이 브랜치에만 둬요.\n';
+    const blob = JSON.parse((await api(['-X', 'POST', `repos/${repo}/git/blobs`, '--input', '-'], { content: readme, encoding: 'utf-8' })).stdout);
+    const tree = JSON.parse((await api(['-X', 'POST', `repos/${repo}/git/trees`, '--input', '-'], { tree: [{ path: 'README.md', mode: '100644', type: 'blob', sha: blob.sha }] })).stdout);
+    const commit = JSON.parse((await api(['-X', 'POST', `repos/${repo}/git/commits`, '--input', '-'], { message: 'gdg-shots: 전 · 후 비교 그림 브랜치', tree: tree.sha, parents: [] })).stdout);
+    const made = await api(['-X', 'POST', `repos/${repo}/git/refs`, '--input', '-'], { ref: `refs/heads/${SHOTS_BRANCH}`, sha: commit.sha });
+    if (made.code !== 0) throw new Error(`${SHOTS_BRANCH} 브랜치를 만들지 못했어요`);
+  }
+  for (const f of files) {
+    const path = `${folder}/${f.name}`;
+    const old = await api([`repos/${repo}/contents/${path}?ref=${SHOTS_BRANCH}`]);
+    const sha = old.code === 0 ? JSON.parse(old.stdout).sha : undefined;
+    const put = await api(['-X', 'PUT', `repos/${repo}/contents/${path}`, '--input', '-'], { message: `gdg-shots: ${path}`, content: f.data.toString('base64'), branch: SHOTS_BRANCH, ...(sha ? { sha } : {}) });
+    if (put.code !== 0) throw new Error(`${path} 를 올리지 못했어요`);
+  }
+}
+
+/* ── 실행 ── */
+async function main() {
+  const o = parseArgs(process.argv.slice(2));
+  if (o.help || !o.before || !o.after) {
+    console.log('사용: node scripts/shots.mjs --before <지금 배포본 주소> --after <고친 코드 주소> [--report 요청서.md] [--out 폴더] [--upload owner/repo --folder 이름]');
+    process.exit(o.help ? 0 : 1);
+  }
+  const report = o.report ? parseFixReport(await readFile(o.report, 'utf8')) : null;
+  const { shots, hidden } = plannedShots({ before: o.before, after: o.after, report });
+  const bin = chromeCandidates().find((p) => existsSync(p));
+  if (!bin) { console.error('크롬 · 엣지 · 크로미움을 찾지 못했어요. 설치하거나 CHROME_PATH 로 경로를 알려 주세요.'); process.exit(2); }
+
+  const tmp = await mkdtemp(join(tmpdir(), 'gdg-shots-'));
+  const viewer = await startViewer(join(tmp, 'home'));
+  const cdp = openChrome(bin, join(tmp, 'profile'));
+  const out = o.out ? resolve(o.out) : join(tmpdir(), `gdg-shots-${Date.now()}`);
+  await mkdir(out, { recursive: true });
+  const files = [];
+  try {
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    await cdp.send('Page.enable', {}, sessionId);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1250, deviceScaleFactor: 2, mobile: false }, sessionId);
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, sessionId);
+    const site = new URL(o.before).host;
+    for (const [i, s] of shots.entries()) {
+      console.log(`· ${s.heading} — 대응 전 찍는 중…`);
+      const before = await shootGalaxy(cdp, sessionId, `http://localhost:${viewer.port}`, s.before);
+      console.log(`· ${s.heading} — 대응 후 찍는 중…`);
+      const after = await shootGalaxy(cdp, sessionId, `http://localhost:${viewer.port}`, s.after);
+      const both = await compose(cdp, sessionId, { heading: s.heading, site, before, after });
+      const n = i + 1;
+      for (const [name, data] of [[`before-${n}.png`, before], [`after-${n}.png`, after], [`compare-${n}.png`, both]]) await writeFile(join(out, name), data);
+      files.push({ name: `compare-${n}.png`, heading: s.heading, data: both });
+    }
+  } finally {
+    cdp.close();
+    viewer.stop();
+    await rm(tmp, { recursive: true, force: true }).catch(() => {});
+  }
+  console.log(`✓ 비교 그림 ${files.length}장 → ${out}`);
+  if (o.upload) {
+    const folder = (o.folder || `pr-${Date.now()}`).replace(/[^A-Za-z0-9._/-]/g, '-');
+    await uploadShots({ repo: o.upload, folder, files });
+    const md = shotsMarkdown({ repo: o.upload, folder, files, hidden });
+    await writeFile(join(out, 'pr-shots.md'), md);
+    console.log(`✓ ${o.upload} 의 ${SHOTS_BRANCH} 브랜치에 올렸어요 — PR 본문에 붙일 마크다운:\n`);
+    console.log(md);
+  } else if (hidden.length) {
+    console.log(`숨은 화면(${hidden.join(' · ')})은 주소로 열 수 없어 찍지 못했어요.`);
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { console.error('✗ ' + e.message); process.exit(1); });
+}
