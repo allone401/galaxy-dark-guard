@@ -9,6 +9,7 @@
      --motion            움직임을 그대로 두고 찍기(기본은 '동작 줄이기'로 찍어 두 장이 같은 순간이 되게)
      --serve <폴더>      고친 앱 폴더를 CORS 를 허용한 서버로 직접 띄워 '대응 후'로 쓴다(마스크 · 글꼴이 실기기처럼 보이게)
      --no-off            어둡게 보기 '끔' 비교(시안 · 대응 전 · 대응 후)를 찍지 않기
+     --pr <번호>         (--upload 와 함께) 그 PR 본문의 '전 · 후 비교' 칸을 새 그림으로 바꾸고, 다시 찍은 거면 PR 에 댓글을 남긴다
      --upload <owner/repo> --folder <이름>
                          그 저장소의 gdg-shots 브랜치(그림 전용, main 과 섞이지 않음)에 올리고 PR 본문용 마크다운을 낸다
    크롬 · 엣지 · 크로미움 중 하나가 있어야 해요(CHROME_PATH 로 직접 정할 수도 있어요). */
@@ -40,6 +41,7 @@ export function parseArgs(argv) {
     else if (k === '--out') { o.out = v; i++; }
     else if (k === '--upload') { o.upload = v; i++; }
     else if (k === '--folder') { o.folder = v; i++; }
+    else if (k === '--pr') { o.pr = v; i++; }
     else if (k === '--motion') o.motion = true;
     else if (k === '--no-off') o.off = false;
     else if (k === '--serve') { o.serve = v; i++; }
@@ -70,12 +72,51 @@ export function plannedShots({ before, after, report }) {
   return { shots, hidden: [...new Set(hidden)] };
 }
 
+/* PR 본문의 '전 · 후 비교' 칸 — 이 두 표시 사이만 도구가 바꾼다(사람이 쓴 본문은 그대로) */
+export const SECTION_START = '<!-- gdg-shots:start -->';
+export const SECTION_END = '<!-- gdg-shots:end -->';
+/* 본문에 칸이 있으면 바꾸고, 없으면 기계용 리포트 앞(없으면 맨 끝)에 넣는다. replaced = 예전 그림이 있었나 */
+export function upsertShotsSection(body, md) {
+  const text = String(body || '');
+  const a = text.indexOf(SECTION_START), b = text.indexOf(SECTION_END);
+  if (a >= 0 && b > a) return { body: text.slice(0, a) + md + text.slice(b + SECTION_END.length), replaced: true };
+  const at = text.indexOf('<details><summary>기계용 리포트');
+  if (at >= 0) return { body: text.slice(0, at) + md + '\n\n' + text.slice(at), replaced: false };
+  return { body: (text ? text.replace(/\s*$/, '') + '\n\n' : '') + md, replaced: false };
+}
+/* 찍은 때를 파일 이름에 — 다시 찍어도 예전 그림을 덮어쓰지 않는다(리뷰어가 보던 그림이 예고 없이 바뀌지 않게) */
+export function shotStamp(d = new Date()) {
+  const z = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}`;
+}
+
+/* PR 에 싣기 — 본문의 비교 칸을 새 그림으로 바꾸고, 다시 찍은 거면 타임라인에 보이게 댓글을 남긴다 */
+export async function publishToPr({ repo, pr, md, files, folder, run = ghRunner() }) {
+  if (!REPO_RE.test(repo) || !/^\d+$/.test(String(pr))) throw new Error('PR 번호나 저장소 이름이 올바르지 않아요');
+  const api = (args, input) => run(['api', ...args], input === undefined ? undefined : JSON.stringify(input));
+  const got = await api([`repos/${repo}/pulls/${pr}`]);
+  if (got.code !== 0) throw new Error(`PR #${pr} 를 읽지 못했어요`);
+  const info = JSON.parse(got.stdout);
+  const { body, replaced } = upsertShotsSection(info.body, md);
+  const put = await api(['-X', 'PATCH', `repos/${repo}/pulls/${pr}`, '--input', '-'], { body });
+  if (put.code !== 0) throw new Error(`PR #${pr} 본문을 바꾸지 못했어요`);
+  if (replaced) {
+    const sha = info.head && info.head.sha ? String(info.head.sha).slice(0, 7) : '';
+    const url = (f) => `https://github.com/${repo}/blob/${SHOTS_BRANCH}/${folder}/${f.name}?raw=true`;
+    const lines = [`**전 · 후 비교 그림을 다시 찍었어요**${sha ? ` — 이때 PR 최신 커밋 \`${sha}\`` : ''}. 본문의 비교 칸도 새 그림으로 바꿨어요(예전 그림은 \`${SHOTS_BRANCH}\` 브랜치에 그대로 있어요).`, ''];
+    for (const f of files) lines.push(`${f.kind === 'off' ? '어둡게 보기 끔' : '어둡게 보기 켬'} · ${f.heading}`, '', `![${f.heading}](${url(f)})`, '');
+    const c = await api(['-X', 'POST', `repos/${repo}/issues/${pr}/comments`, '--input', '-'], { body: lines.join('\n') });
+    if (c.code !== 0) throw new Error('다시 찍었다는 댓글을 남기지 못했어요(본문은 바꿨어요)');
+  }
+  return { replaced };
+}
+
 /* PR 본문에 붙일 마크다운 — 어둡게 보기 켬(전 · 후) · 끔(시안 · 전 · 후) */
 export function shotsMarkdown({ repo, folder, files, hidden = [] }) {
   const url = (f) => `https://github.com/${repo}/blob/${SHOTS_BRANCH}/${folder}/${f.name}?raw=true`;
   const on = files.filter((f) => f.kind !== 'off');
   const off = files.filter((f) => f.kind === 'off');
-  const L = ['## 전 · 후 비교 (갤럭시 삼성 인터넷 · 시뮬레이터)', ''];
+  const L = [SECTION_START, '## 전 · 후 비교 (갤럭시 삼성 인터넷 · 시뮬레이터)', ''];
   L.push('### 어둡게 보기 켬', '', '왼쪽은 지금 배포본(이미 있던 삼성 대응 포함), 오른쪽은 이 PR 이에요. 빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = **이 PR 로 새로 지킨 요소**.', '');
   for (const f of on) L.push(`**${f.heading}**`, '', `![${f.heading} — 어둡게 보기 켬 · 대응 전 · 후](${url(f)})`, '');
   if (off.length) {
@@ -84,6 +125,7 @@ export function shotsMarkdown({ repo, folder, files, hidden = [] }) {
   }
   if (hidden.length) L.push(`숨은 화면(${hidden.join(' · ')})은 주소로 바로 열 수 없어 찍지 못했어요.`, '');
   L.push("> 시뮬레이터로 그린 근사 화면이에요. 두 장을 같은 순간으로 맞추려고 '동작 줄이기' 상태로 찍어서 날아다니는 그림 같은 움직이는 요소는 빠질 수 있어요. 최종 확인은 갤럭시 실기기(어둡게 보기 켬 · 끔)로 해 주세요.");
+  L.push(SECTION_END);
   return L.join('\n');
 }
 
@@ -267,7 +309,7 @@ export async function uploadShots({ repo, folder, files, run = ghRunner() }) {
 async function main() {
   const o = parseArgs(process.argv.slice(2));
   if (o.help || !o.before || (!o.after && !o.serve)) {
-    console.log('사용: node scripts/shots.mjs --before <지금 배포본 주소> (--after <고친 코드 주소> | --serve <고친 앱 폴더>) [--report 요청서.md] [--out 폴더] [--no-off] [--motion] [--upload owner/repo --folder 이름]');
+    console.log('사용: node scripts/shots.mjs --before <지금 배포본 주소> (--after <고친 코드 주소> | --serve <고친 앱 폴더>) [--report 요청서.md] [--out 폴더] [--no-off] [--motion] [--upload owner/repo --folder 이름 [--pr 번호]]');
     process.exit(o.help ? 0 : 1);
   }
   const report = o.report ? parseFixReport(await readFile(o.report, 'utf8')) : null;
@@ -284,6 +326,7 @@ async function main() {
   const out = o.out ? resolve(o.out) : join(tmpdir(), `gdg-shots-${Date.now()}`);
   await mkdir(out, { recursive: true });
   const files = [];
+  const stamp = shotStamp();
   try {
     const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
@@ -301,12 +344,12 @@ async function main() {
       const both = await compose(cdp, sessionId, { heading: s.heading, site, before, after, motion: !!o.motion });
       const n = i + 1;
       for (const [name, data] of [[`before-${n}.png`, before], [`after-${n}.png`, after], [`compare-${n}.png`, both]]) await writeFile(join(out, name), data);
-      files.push({ name: `compare-${n}.png`, heading: s.heading, data: both, kind: 'on' });
+      files.push({ name: `compare-${n}-${stamp}.png`, heading: s.heading, data: both, kind: 'on' });
       if (o.off) {
         console.log(`· ${s.heading} — 어둡게 보기 끔(시안 · 대응 전 · 후) 찍는 중…`);
         const offPng = await shootOff(cdp, sessionId, `http://localhost:${viewer.port}`, { heading: s.heading, site, before: s.before, after: s.after });
         await writeFile(join(out, `off-${n}.png`), offPng);
-        files.push({ name: `off-${n}.png`, heading: s.heading, data: offPng, kind: 'off' });
+        files.push({ name: `off-${n}-${stamp}.png`, heading: s.heading, data: offPng, kind: 'off' });
       }
     }
   } finally {
@@ -321,8 +364,13 @@ async function main() {
     await uploadShots({ repo: o.upload, folder, files });
     const md = shotsMarkdown({ repo: o.upload, folder, files, hidden });
     await writeFile(join(out, 'pr-shots.md'), md);
-    console.log(`✓ ${o.upload} 의 ${SHOTS_BRANCH} 브랜치에 올렸어요 — PR 본문에 붙일 마크다운:\n`);
-    console.log(md);
+    if (o.pr) {
+      const { replaced } = await publishToPr({ repo: o.upload, pr: o.pr, md, files, folder });
+      console.log(`✓ ${o.upload} 의 ${SHOTS_BRANCH} 브랜치에 올리고 PR #${o.pr} 본문의 비교 칸을 ${replaced ? '새 그림으로 바꿨어요 — 다시 찍었다는 댓글도 남겼어요' : '넣었어요'}.`);
+    } else {
+      console.log(`✓ ${o.upload} 의 ${SHOTS_BRANCH} 브랜치에 올렸어요 — PR 본문에 붙일 마크다운:\n`);
+      console.log(md);
+    }
   } else if (hidden.length) {
     console.log(`숨은 화면(${hidden.join(' · ')})은 주소로 열 수 없어 찍지 못했어요.`);
   }

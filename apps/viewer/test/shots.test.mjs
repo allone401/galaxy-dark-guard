@@ -92,3 +92,38 @@ test('고친 앱 폴더 서버 — 모든 응답에 CORS 허용, 폴더 밖은 �
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('PR 본문 비교 칸 — 있으면 그 칸만 바꾸고(사람이 쓴 글은 그대로), 없으면 기계용 리포트 앞에 넣는다', async () => {
+  const { upsertShotsSection, SECTION_START, SECTION_END, shotStamp } = await import('../../../scripts/shots.mjs');
+  const md = `${SECTION_START}\n새 그림\n${SECTION_END}`;
+  const first = upsertShotsSection('## 무엇을 바꿨나\n\n<details><summary>기계용 리포트 (Galaxy Dark Guard)</summary>\n</details>', md);
+  assert.equal(first.replaced, false);
+  assert.ok(first.body.indexOf('새 그림') < first.body.indexOf('<details>'));
+  const again = upsertShotsSection(first.body.replace('새 그림', '옛 그림') + '\n\n리뷰 답: 고쳤어요', md);
+  assert.equal(again.replaced, true);
+  assert.ok(!again.body.includes('옛 그림'));
+  assert.ok(again.body.includes('리뷰 답: 고쳤어요'));
+  assert.equal(upsertShotsSection('', md).body, md);
+  assert.equal(shotStamp(new Date(2026, 11, 7, 9, 5, 3)), '20261207-090503');
+});
+
+test('PR 에 싣기 — 처음엔 본문만, 다시 찍으면 본문을 바꾸고 댓글을 남긴다', async () => {
+  const { publishToPr, shotsMarkdown } = await import('../../../scripts/shots.mjs');
+  const files = [{ name: 'compare-1-20261207-090503.png', heading: '로그인', kind: 'on' }];
+  const md = shotsMarkdown({ repo: 'org/app', folder: 'gdg/x', files });
+  let body = '## 무엇을 바꿨나';
+  const calls = [];
+  const run = async (args, input) => {
+    const a = args.join(' ');
+    calls.push(a);
+    if (a.includes('-X PATCH')) { body = JSON.parse(input).body; return { code: 0, stdout: '{}', stderr: '' }; }
+    if (a.includes('/comments')) return { code: 0, stdout: '{}', stderr: '' };
+    return { code: 0, stdout: JSON.stringify({ body, head: { sha: 'abcdef1234' } }), stderr: '' };
+  };
+  assert.equal((await publishToPr({ repo: 'org/app', pr: 12, md, files, folder: 'gdg/x', run })).replaced, false);
+  assert.equal(calls.filter((c) => c.includes('/comments')).length, 0);
+  assert.match(body, /compare-1-20261207-090503\.png/);
+  assert.equal((await publishToPr({ repo: 'org/app', pr: 12, md, files, folder: 'gdg/x', run })).replaced, true);
+  assert.equal(calls.filter((c) => c.includes('/comments')).length, 1);
+  await assert.rejects(publishToPr({ repo: 'org/app', pr: 'x', md, files, folder: 'gdg/x', run }), /PR 번호/);
+});
