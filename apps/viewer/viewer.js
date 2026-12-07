@@ -348,7 +348,17 @@ function keptDiff() {
   const fix = state.frames.gfix, raw = state.frames.graw;
   if (!fix || !fix.ready) return [];
   const before = new Set((raw && raw.kept || []).map((k) => k.path + '|' + k.kind));
-  return (fix.kept || []).filter((k) => !before.has(k.path + '|' + k.kind));
+  /* 전 · 후 캡처(scripts/shots.mjs)에서는 '지금 배포본이 이미 지키던 것'도 뺀다 — 초록 = 이번 PR 로 새로 지킨 것 */
+  const base = state.keptBaseline || new Set();
+  return (fix.kept || []).filter((k) => !before.has(k.path + '|' + k.kind) && !base.has(k.path + '|' + k.kind));
+}
+/* 전 · 후 캡처용 손잡이 — ?shots=1 로 열었을 때만. 대응 후 칸이 지키는 요소 목록을 읽고, 비교 기준을 정한다 */
+if (new URLSearchParams(location.search).has('shots')) {
+  window.gdgShots = {
+    kept: () => ((state.frames.gfix && state.frames.gfix.kept) || []).map((k) => k.path + '|' + k.kind),
+    risks: () => ((state.frames.gfix && state.frames.gfix.risks) || []).filter((r) => r.visible !== false).map((r) => r.path),
+    setBaseline: (keys, riskPaths) => { state.keptBaseline = new Set(keys || []); state.solvedFrom = riskPaths ? new Set(riskPaths) : null; renderRisks(); }
+  };
 }
 
 let keptTimer = 0;
@@ -356,7 +366,14 @@ function postKept(diff) {
   clearTimeout(keptTimer);
   keptTimer = setTimeout(() => {
     const show = state.kept && state.view !== 'before';
-    post(state.frames.gfix, { type: 'gdg:kept', show, paths: diff.map((k) => ({ path: k.path, kind: k.kind })) });
+    const paths = diff.map((k) => ({ path: k.path, kind: k.kind }));
+    /* 전 · 후 캡처 — 지금 배포본에서 눌리던 요소가 이 PR 에서 안 눌리면(색만 바꾼 대응 등) 그것도 초록으로 */
+    if (state.solvedFrom) {
+      const now = new Set(((state.frames.gfix && state.frames.gfix.risks) || []).filter((r) => r.visible !== false).map((r) => r.path));
+      const have = new Set(paths.map((p) => p.path));
+      for (const p of state.solvedFrom) if (!now.has(p) && !have.has(p)) paths.push({ path: p, kind: 'solved' });
+    }
+    post(state.frames.gfix, { type: 'gdg:kept', show, paths });
     post(state.frames.graw, { type: 'gdg:kept', show: false, paths: [] });
   }, 120);
 }

@@ -5,6 +5,7 @@ import { parseArgs, plannedShots, shotsMarkdown, uploadShots, chromeCandidates, 
 test('인자 읽기 — 전 · 후 주소, 요청서, 올릴 곳', () => {
   const o = parseArgs(['--before', 'https://a.kr/', '--after', 'http://localhost:4321/', '--report', '/tmp/r.md', '--upload', 'org/app', '--folder', 'gdg/galaxy-dark-20261207']);
   assert.deepEqual(o, { out: '', before: 'https://a.kr/', after: 'http://localhost:4321/', report: '/tmp/r.md', upload: 'org/app', folder: 'gdg/galaxy-dark-20261207' });
+  assert.equal(parseArgs(['--motion']).motion, true);   // 기본은 동작 줄이기로 찍는다
 });
 
 test('찍을 화면 — 요청서의 화면 주소(경로 + 해시)를 전 · 후 주소에 똑같이, 같은 주소는 한 번, 숨은 화면은 따로 밝힌다', () => {
@@ -28,6 +29,8 @@ test('PR 본문 마크다운 — gdg-shots 브랜치의 그림을 보여 주고,
   assert.match(md, /!\[로그인 — 대응 전 · 후\]\(https:\/\/github\.com\/org\/app\/blob\/gdg-shots\/gdg\/galaxy-dark-20261207\/compare-1\.png\?raw=true\)/);
   assert.match(md, /숨은 화면\(약관 모달\)/);
   assert.match(md, /실기기/);
+  assert.match(md, /이 PR 로 새로 지킨 요소/);
+  assert.match(md, /동작 줄이기/);
 });
 
 test('올리기 — gdg-shots 브랜치가 없으면 이력 없는 브랜치로 만들고, 그림을 그 브랜치에만 올린다', async () => {

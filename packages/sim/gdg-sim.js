@@ -204,8 +204,8 @@
     sheet.textContent =
       '.gdg-sim-measure *, .gdg-sim-measure *::before, .gdg-sim-measure *::after { transition: none !important; }\n' +
       '.gdg-show-risk [data-gdg-risk] { outline: 2px dashed #ff453a !important; outline-offset: -2px !important; }\n' +
-      '.gdg-show-kept [data-gdg-kept-on] { outline: 2px solid #30d158 !important; outline-offset: 2px !important; }\n' +
-      '.gdg-show-kept [data-gdg-kept-on="dim"] { outline: none !important; }\n' +
+      /* 지킨 요소 표시는 요소 위에 따로 얹은 상자로 그린다(아래 drawKept) — 마스크 · clip-path · overflow 에 잘리지 않게 */
+
       '.gdg-show-risk [data-gdg-risk^="image"], .gdg-show-risk [data-gdg-risk="svg"] { outline-color: #ff9f0a !important; }\n' +
       '[data-gdg-flash] { outline: 3px solid #0a84ff !important; outline-offset: 2px !important; }';
 
@@ -435,10 +435,39 @@
       pseudoSheet.textContent = css;
     }
 
+    /* 다른 출처의 마스크 그림 — CSS 마스크는 CORS 로 받아서, 프록시로 연 칸(출처가 뷰어)에서는 막혀 요소가 통째로 사라진다
+       (실기기에서는 사이트와 같은 출처라 잘 보인다). 뷰어 그림 프록시(CORS 허용)로 바꿔 실제처럼 보이게 한다 */
+    function fixMask(el) {
+      if (!imgProxy || el.nodeType !== 1 || el.hasAttribute('data-gdg-mask')) return;
+      var cs = getComputedStyle(el);
+      var mi = cs.webkitMaskImage || cs.maskImage;
+      if (!mi || mi === 'none' || mi.indexOf('url(') < 0) return;
+      var changed = false;
+      var out = mi.replace(/url\(["']?([^"')]+)["']?\)/g, function (all, u) {
+        if (/^data:/.test(u)) return all;
+        var abs;
+        try { abs = new URL(u, doc.baseURI); } catch (e) { return all; }
+        if (abs.origin === location.origin || !/^https?:$/.test(abs.protocol)) return all;
+        changed = true;
+        return 'url("' + imgProxy(abs.href) + '")';
+      });
+      if (!changed) return;
+      el.setAttribute('data-gdg-mask', '1');
+      el.style.setProperty('-webkit-mask-image', out);
+      el.style.setProperty('mask-image', out);
+    }
+    function fixMasks(root) {
+      if (!imgProxy || !root || root.nodeType !== 1) return;
+      fixMask(root);
+      var list = root.querySelectorAll('[style*="mask"], .sicon, [class*="icon"]');
+      for (var i = 0; i < list.length && i < 400; i++) fixMask(list[i]);
+    }
+
     function run(roots) {
       var els = [];
-      roots.forEach(function (r) { collect(r[0], els, r[1]); });
-      if (!els.length) return;
+      roots.forEach(function (r) { fixMasks(r[0]); collect(r[0], els, r[1]); });
+      /* 잴 요소가 없어도(그림 → 캔버스로 바꿔 끼우기 등) 지킨 요소 목록은 바뀌었을 수 있다 — 바뀌었을 때만 다시 알린다 */
+      if (!els.length) { keptSoon(); return; }
       els.forEach(restore);
       renderPseudo();
       html.classList.add('gdg-sim-measure');
@@ -593,13 +622,60 @@
     }
 
     var emitTimer = 0;
+    var lastKeptSig = '';
+    var keptTimer = 0;
+    var keptSig = function (list) { return list.map(function (k) { return k.path + '|' + k.kind; }).join(','); };
+    /* 지킨 요소만 다시 보기 — 움직임 때문에 자주 불려도 0.3초에 한 번만, 바뀐 게 있을 때만 알린다 */
+    function keptSoon() {
+      if (keptTimer) return;
+      keptTimer = setTimeout(function () {
+        keptTimer = 0;
+        if (keptSig(scanKept()) !== lastKeptSig) emit();
+      }, 300);
+    }
     function emit() {
       clearTimeout(emitTimer);
       emitTimer = setTimeout(function () {
         var items = engine.risks();
         var kept = scanKept();
+        lastKeptSig = keptSig(kept);
         listeners.forEach(function (fn) { fn(items, engine.protectedCount(), kept); });
       }, 120);
+    }
+
+    /* 지킨 요소 테두리 — html 바로 아래(본문 밖) 층에 요소 자리만큼 상자를 얹는다. 요소에 직접 outline 을 주면
+       마스크로 자른 아이콘(흰 캔버스 + 마스크) · clip-path 로 자른 그림 · overflow 숨김 안에서 테두리까지 잘려 안 보였다 */
+    var keptEls = [], keptLayer = null, keptTick = 0;
+    /* 지금 눈에 보이나 — 숨김 · 투명(동작 줄이기로 감춘 날아다니는 그림 등)이면 빈 테두리만 남지 않게 그리지 않는다 */
+    function shown(el) {
+      for (var e = el; e && e !== html; e = e.parentElement) {
+        var cs = getComputedStyle(e);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) return false;
+      }
+      return true;
+    }
+    function drawKept() {
+      if (!keptLayer) {
+        keptLayer = doc.createElement('div');
+        keptLayer.setAttribute('aria-hidden', 'true');
+        keptLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646';
+        html.appendChild(keptLayer);
+        var again = function () { if (keptEls.length) drawKept(); };
+        window.addEventListener('scroll', again, true);
+        window.addEventListener('resize', again);
+      }
+      keptLayer.textContent = '';
+      clearInterval(keptTick);
+      if (!html.classList.contains('gdg-show-kept') || !keptEls.length) return;
+      keptEls.forEach(function (el) {
+        if (!el.isConnected || !shown(el)) return;
+        var r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        var b = doc.createElement('div');
+        b.style.cssText = 'position:fixed;box-sizing:border-box;border:2px solid #30d158;border-radius:3px;left:' + (r.left - 4) + 'px;top:' + (r.top - 4) + 'px;width:' + (r.width + 8) + 'px;height:' + (r.height + 8) + 'px';
+        keptLayer.appendChild(b);
+      });
+      keptTick = setInterval(function () { if (keptEls.length) drawKept(); }, 500);   // 움직이는 요소를 따라간다
     }
 
     var engine = {
@@ -639,10 +715,14 @@
       showKept: function (on, paths) {
         html.classList.toggle('gdg-show-kept', !!on);
         doc.querySelectorAll('[data-gdg-kept-on]').forEach(function (el) { el.removeAttribute('data-gdg-kept-on'); });
+        keptEls = [];
         (paths || []).forEach(function (k) {
           var el = find(k.path);
-          if (el && el.nodeType === 1) el.setAttribute('data-gdg-kept-on', k.kind || 'face');
+          if (!el || el.nodeType !== 1) return;
+          el.setAttribute('data-gdg-kept-on', k.kind || 'face');
+          if (k.kind !== 'dim') keptEls.push(el);   // 화면 전체 막은 테두리를 그리지 않는다
         });
+        drawKept();
       },
       risks: function () {
         var items = [];

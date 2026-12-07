@@ -6,6 +6,7 @@
    node scripts/shots.mjs --before <지금 배포본 주소> --after <고친 코드를 띄운 주소> [옵션]
      --report <파일>     수정 요청서(.md) — 담은 화면의 주소마다 찍는다(없으면 시작 주소 한 장)
      --out <폴더>        그림을 둘 곳(기본: 임시 폴더 — 프로젝트 폴더에 그림이 남아 커밋되지 않게)
+     --motion            움직임을 그대로 두고 찍기(기본은 '동작 줄이기'로 찍어 두 장이 같은 순간이 되게)
      --upload <owner/repo> --folder <이름>
                          그 저장소의 gdg-shots 브랜치(그림 전용, main 과 섞이지 않음)에 올리고 PR 본문용 마크다운을 낸다
    크롬 · 엣지 · 크로미움 중 하나가 있어야 해요(CHROME_PATH 로 직접 정할 수도 있어요). */
@@ -35,6 +36,7 @@ export function parseArgs(argv) {
     else if (k === '--out') { o.out = v; i++; }
     else if (k === '--upload') { o.upload = v; i++; }
     else if (k === '--folder') { o.folder = v; i++; }
+    else if (k === '--motion') o.motion = true;
     else if (k === '--help' || k === '-h') o.help = true;
   }
   return o;
@@ -65,7 +67,7 @@ export function plannedShots({ before, after, report }) {
 /* PR 본문에 붙일 마크다운 */
 export function shotsMarkdown({ repo, folder, files, hidden = [] }) {
   const url = (f) => `https://github.com/${repo}/blob/${SHOTS_BRANCH}/${folder}/${f.name}?raw=true`;
-  const L = ['## 전 · 후 비교 (갤럭시 어둡게 보기 · 시뮬레이터)', '', '빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = 대응으로 지킨 요소. 왼쪽은 지금 배포본, 오른쪽은 이 PR 이에요.', ''];
+  const L = ['## 전 · 후 비교 (갤럭시 어둡게 보기 · 시뮬레이터)', '', '왼쪽은 지금 배포본(이미 있던 삼성 대응 포함), 오른쪽은 이 PR 이에요. 빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = **이 PR 로 새로 지킨 요소**. 두 장을 같은 순간으로 맞추려고 \'동작 줄이기\' 상태로 찍어서, 날아다니는 그림 같은 움직이는 요소는 빠질 수 있어요.', ''];
   for (const f of files) L.push(`**${f.heading}**`, '', `![${f.heading} — 대응 전 · 후](${url(f)})`, '');
   if (hidden.length) L.push(`숨은 화면(${hidden.join(' · ')})은 주소로 바로 열 수 없어 찍지 못했어요.`, '');
   L.push('> 시뮬레이터로 그린 근사 화면이에요. 최종 확인은 갤럭시 실기기(어둡게 보기 켬)로 해 주세요.');
@@ -85,7 +87,8 @@ export function chromeCandidates(platform = process.platform, env = process.env)
 
 /* ── 크롬 개발자 도구 연결(파이프) — 따로 깔 것 없이 Node 20 에서도 돈다 ── */
 function openChrome(bin, profile) {
-  const p = spawn(bin, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, '--remote-debugging-pipe', 'about:blank'],
+  /* 사이트 칸(iframe)까지 같은 프로세스에 두어 화면 흉내(동작 줄이기 등)가 칸 안에도 걸리게 */
+  const p = spawn(bin, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check', '--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process', `--user-data-dir=${profile}`, '--remote-debugging-pipe', 'about:blank'],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   const toChrome = p.stdio[3], fromChrome = p.stdio[4];
   let id = 0, buf = '';
@@ -122,10 +125,12 @@ async function startViewer(home) {
   throw new Error('비교 뷰어를 켜지 못했어요');
 }
 
-/* 한 주소의 갤럭시 칸 찍기 — '대응 후' 보기(사이트의 삼성 대응이 켜진 상태)로, 위험 · 바뀐 곳 표시를 켠 채 */
-async function shootGalaxy(cdp, sessionId, viewerUrl, target) {
+/* 한 주소의 갤럭시 칸 찍기 — '대응 후' 보기(사이트의 삼성 대응이 켜진 상태)로, 위험 표시를 켠 채.
+   대응 전(지금 배포본)은 초록 표시를 끄고, 그때 지키던 요소 목록을 돌려준다.
+   대응 후(이 PR)는 그 목록을 기준으로 넘겨 받아, 초록 = 이 PR 로 새로 지킨 요소만 */
+async function shootGalaxy(cdp, sessionId, viewerUrl, target, { keptOn = true, baseline = null } = {}) {
   const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
-  await cdp.send('Page.navigate', { url: `${viewerUrl}/?url=${encodeURIComponent(target)}` }, sessionId);
+  await cdp.send('Page.navigate', { url: `${viewerUrl}/?shots=1&url=${encodeURIComponent(target)}` }, sessionId);
   const ready = await ev(`(async () => {
     const t0 = Date.now();
     while (Date.now() - t0 < 30000) {
@@ -138,26 +143,31 @@ async function shootGalaxy(cdp, sessionId, viewerUrl, target) {
   if (!ready) throw new Error(`${target} 를 열지 못했어요(30초)`);
   await ev(`document.querySelector('[data-view="after"]').click(); true`);
   await sleep(3500);   // 늦게 뜨는 그림 · 다시 재기
+  const keptKeys = await ev(`window.gdgShots ? window.gdgShots.kept() : []`);
+  const riskPaths = await ev(`window.gdgShots ? window.gdgShots.risks() : []`);
+  if (baseline) await ev(`window.gdgShots && window.gdgShots.setBaseline(${JSON.stringify(baseline.keptKeys)}, ${JSON.stringify(baseline.riskPaths)}); true`);
+  if (!keptOn) await ev(`(() => { const b = document.querySelector('[data-opt="kept"]'); if (b && b.getAttribute('aria-pressed') === 'true') b.click(); return true; })()`);
+  await sleep(500);
   const rect = await ev(`(() => { const el = document.querySelector('.device--galaxy .device__body') || document.querySelector('.device--galaxy'); const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`);
   const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { ...rect, scale: 1 } }, sessionId);
-  return Buffer.from(shot.data, 'base64');
+  return { png: Buffer.from(shot.data, 'base64'), keptKeys, riskPaths };
 }
 
 /* 두 장을 나란히 — 같은 크롬에서 작은 HTML 을 그려 찍는다 */
-async function compose(cdp, sessionId, { heading, site, before, after }) {
+async function compose(cdp, sessionId, { heading, site, before, after, motion = false }) {
   const b64 = (buf) => 'data:image/png;base64,' + buf.toString('base64');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const html = `<!doctype html><meta charset="utf-8"><style>
     body{margin:0;background:#0F1218} #card{display:inline-block;padding:28px 32px 24px;background:#0F1218;color:#EDF0F6;font:15px/1.5 -apple-system,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif}
     h1{margin:0 0 4px;font-size:20px} p{margin:0 0 20px;color:#AEB5C4;font-size:13px}
     .row{display:flex;gap:28px;align-items:flex-start} figure{margin:0;text-align:center}
-    figcaption{margin:0 0 10px;font-weight:600} figcaption span{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:6px;font-size:12px}
+    figcaption{margin:0 0 10px;font-weight:600} figcaption small{display:block;margin-top:2px;color:#8890A0;font-weight:400;font-size:12px} figcaption span{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:6px;font-size:12px}
     .b span{background:#3A1D22;color:#FF9AA2} .a span{background:#14331F;color:#7EE2A0} img{display:block;height:780px}
     .legend{margin-top:16px;color:#8890A0;font-size:12px}</style>
     <div id="card"><h1>${esc(heading)}</h1><p>${esc(site)} · 갤럭시 삼성 인터넷 '어둡게 보기' 시뮬레이터</p>
-    <div class="row"><figure class="b"><figcaption>대응 전<span>지금 배포본</span></figcaption><img src="${b64(before)}"></figure>
-    <figure class="a"><figcaption>대응 후<span>이 PR</span></figcaption><img src="${b64(after)}"></figure></div>
-    <p class="legend">빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = 대응으로 지킨 요소 · 최종 확인은 실기기로</p></div>`;
+    <div class="row"><figure class="b"><figcaption>대응 전<span>지금 배포본</span><small>이미 있던 삼성 대응은 켜진 상태</small></figcaption><img src="${b64(before)}"></figure>
+    <figure class="a"><figcaption>대응 후<span>이 PR</span><small>초록 = 이 PR 로 새로 지킨 요소</small></figcaption><img src="${b64(after)}"></figure></div>
+    <p class="legend">빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = 이 PR 로 새로 지킨 요소 · ${motion ? '움직임 그대로 찍음 — 두 장의 순간이 다를 수 있어요' : '동작 줄이기 상태로 찍음 — 움직이는 요소는 빠질 수 있어요'} · 최종 확인은 실기기로</p></div>`;
   await cdp.send('Page.navigate', { url: 'data:text/html;charset=utf-8,' + encodeURIComponent(html) }, sessionId);
   await sleep(600);
   /* 내용 상자만큼만 — 화면 크기대로 찍으면 오른쪽 · 아래에 빈 자리가 남는다 */
@@ -213,14 +223,16 @@ async function main() {
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1500, height: 1250, deviceScaleFactor: 2, mobile: false }, sessionId);
-    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] }, sessionId);
+    /* 동작 줄이기 — 날아다니는 그림 · 반짝임이 멈춰 대응 전 · 후 두 장이 같은 순간이 된다(사이트가 이 설정을 따를 때) */
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, ...(o.motion ? [] : [{ name: 'prefers-reduced-motion', value: 'reduce' }])] }, sessionId);
     const site = new URL(o.before).host;
     for (const [i, s] of shots.entries()) {
       console.log(`· ${s.heading} — 대응 전 찍는 중…`);
-      const before = await shootGalaxy(cdp, sessionId, `http://localhost:${viewer.port}`, s.before);
+      const b = await shootGalaxy(cdp, sessionId, `http://localhost:${viewer.port}`, s.before, { keptOn: false });
       console.log(`· ${s.heading} — 대응 후 찍는 중…`);
-      const after = await shootGalaxy(cdp, sessionId, `http://localhost:${viewer.port}`, s.after);
-      const both = await compose(cdp, sessionId, { heading: s.heading, site, before, after });
+      const a = await shootGalaxy(cdp, sessionId, `http://localhost:${viewer.port}`, s.after, { keptOn: true, baseline: { keptKeys: b.keptKeys, riskPaths: b.riskPaths } });
+      const before = b.png, after = a.png;
+      const both = await compose(cdp, sessionId, { heading: s.heading, site, before, after, motion: !!o.motion });
       const n = i + 1;
       for (const [name, data] of [[`before-${n}.png`, before], [`after-${n}.png`, after], [`compare-${n}.png`, both]]) await writeFile(join(out, name), data);
       files.push({ name: `compare-${n}.png`, heading: s.heading, data: both });
