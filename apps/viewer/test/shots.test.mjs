@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArgs, plannedShots, shotsMarkdown, uploadShots, chromeCandidates, SHOTS_BRANCH } from '../../../scripts/shots.mjs';
+import { parseArgs, plannedShots, shotsMarkdown, uploadShots, chromeCandidates, serveDir, SHOTS_BRANCH } from '../../../scripts/shots.mjs';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('인자 읽기 — 전 · 후 주소, 요청서, 올릴 곳', () => {
   const o = parseArgs(['--before', 'https://a.kr/', '--after', 'http://localhost:4321/', '--report', '/tmp/r.md', '--upload', 'org/app', '--folder', 'gdg/galaxy-dark-20261207']);
-  assert.deepEqual(o, { out: '', before: 'https://a.kr/', after: 'http://localhost:4321/', report: '/tmp/r.md', upload: 'org/app', folder: 'gdg/galaxy-dark-20261207' });
+  assert.deepEqual(o, { out: '', off: true, before: 'https://a.kr/', after: 'http://localhost:4321/', report: '/tmp/r.md', upload: 'org/app', folder: 'gdg/galaxy-dark-20261207' });
+  assert.equal(parseArgs(['--no-off']).off, false);
+  assert.equal(parseArgs(['--serve', './visitor']).serve, './visitor');
   assert.equal(parseArgs(['--motion']).motion, true);   // 기본은 동작 줄이기로 찍는다
 });
 
@@ -26,7 +31,7 @@ test('찍을 화면 — 요청서의 화면 주소(경로 + 해시)를 전 · �
 
 test('PR 본문 마크다운 — gdg-shots 브랜치의 그림을 보여 주고, 숨은 화면 · 시뮬레이터 한계를 밝힌다', () => {
   const md = shotsMarkdown({ repo: 'org/app', folder: 'gdg/galaxy-dark-20261207', files: [{ name: 'compare-1.png', heading: '로그인' }], hidden: ['약관 모달'] });
-  assert.match(md, /!\[로그인 — 대응 전 · 후\]\(https:\/\/github\.com\/org\/app\/blob\/gdg-shots\/gdg\/galaxy-dark-20261207\/compare-1\.png\?raw=true\)/);
+  assert.match(md, /!\[로그인 — 어둡게 보기 켬 · 대응 전 · 후\]\(https:\/\/github\.com\/org\/app\/blob\/gdg-shots\/gdg\/galaxy-dark-20261207\/compare-1\.png\?raw=true\)/);
   assert.match(md, /숨은 화면\(약관 모달\)/);
   assert.match(md, /실기기/);
   assert.match(md, /이 PR 로 새로 지킨 요소/);
@@ -61,4 +66,29 @@ test('올리기 — gdg-shots 브랜치가 없으면 이력 없는 브랜치로 
 test('크롬 찾기 — CHROME_PATH 가 있으면 그것만', () => {
   assert.deepEqual(chromeCandidates('darwin', { CHROME_PATH: '/x/chrome' }), ['/x/chrome']);
   assert.ok(chromeCandidates('darwin', {})[0].includes('Google Chrome'));
+});
+
+test('PR 본문 — 어둡게 보기 켬(전 · 후)과 끔(시안 · 전 · 후)을 나눠 보여 준다', () => {
+  const md = shotsMarkdown({ repo: 'org/app', folder: 'b', files: [{ name: 'compare-1.png', heading: '로그인', kind: 'on' }, { name: 'off-1.png', heading: '로그인', kind: 'off' }] });
+  assert.ok(md.indexOf('### 어둡게 보기 켬') < md.indexOf('### 어둡게 보기 끔'));
+  assert.match(md, /off-1\.png\?raw=true/);
+  assert.match(md, /세 화면이 같아야 해요/);
+});
+
+test('고친 앱 폴더 서버 — 모든 응답에 CORS 허용, 폴더 밖은 막는다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'gdg-serve-'));
+  await writeFile(join(dir, 'index.html'), '<h1>ok</h1>');
+  await writeFile(join(dir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const s = await serveDir(dir);
+  try {
+    const home = await fetch(s.url);
+    assert.equal(await home.text(), '<h1>ok</h1>');
+    const svg = await fetch(s.url + 'icon.svg');
+    assert.equal(svg.headers.get('access-control-allow-origin'), '*');
+    assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
+    assert.equal((await fetch(s.url + '%2e%2e/%2e%2e/etc/hosts')).status === 200, false);
+  } finally {
+    s.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

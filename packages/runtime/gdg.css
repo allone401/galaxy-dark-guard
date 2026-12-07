@@ -4,8 +4,9 @@
  *   --ring-c    고리 색 — .gdg-ring 의 1px 고리를 글자(█)로 칠한다(흰 고리는 글자로 또렷했다)
  *   --tint      .gdg-tint 글자 색                --icon      .gdg-icon 색
  *   --dim       막 색                            --dim-alpha 막 투명도(기본 0.8)
- * 연한 회색 글자는 토큰으로 쓰고 아래처럼 흰색 + 투명도로 덮어쓴다(같은 밝기, 흰 글자와 투명도는 눌리지 않는다):
- *   html.is-samsung { --gray-100: rgba(255,255,255,.84); --gray-200: rgba(255,255,255,.66); }
+ * 연한 회색 글자는 토큰으로 쓰고 아래처럼 흰색 + 투명도로 덮어쓴다(같은 밝기, 흰 글자와 투명도는 눌리지 않는다).
+ * 모습이 바뀌는 규칙이라 어둡게 보기가 켜졌을 때(is-fdark)만 — 끈 갤럭시는 시안 그대로여야 한다:
+ *   html.is-samsung.is-fdark { --gray-100: rgba(255,255,255,.84); --gray-200: rgba(255,255,255,.66); }
  */
 .is-samsung .gdg-host { isolation: isolate; }
 .is-samsung .gdg-face {

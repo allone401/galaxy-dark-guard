@@ -22,10 +22,11 @@ async function loadSim() {
   throw new Error('gdg-sim.js 를 찾지 못했어요');
 }
 
-const MODES = new Set(['orig', 'ios', 'sim', 'sim-nofix']);
+const MODES = new Set(['orig', 'ios', 'sim', 'sim-nofix', 'sam-light']);   // sam-light — 삼성 인터넷이지만 어둡게 보기를 끈 상태(전 · 후 캡처의 '끔')
 const UA = {
   sim: 'Mozilla/5.0 (Linux; Android 16; SM-S731N) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/29.0 Chrome/136.0.0.0 Mobile Safari/537.36',
   'sim-nofix': 'Mozilla/5.0 (Linux; Android 16; SM-S731N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Mobile Safari/537.36',
+  'sam-light': 'Mozilla/5.0 (Linux; Android 16; SM-S731N) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/29.0 Chrome/136.0.0.0 Mobile Safari/537.36',
   ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1',
   orig: null
 };

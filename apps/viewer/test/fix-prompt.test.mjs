@@ -135,7 +135,17 @@ test('저장소에 올리기 — 기본 브랜치에 바로 커밋하지 않고 
 
 test('전 · 후 비교 그림 — 캡처 명령에 사이트 · 저장소 · 브랜치를 채우고, 그림은 커밋하지 않게', () => {
   const t = buildFixPrompt({ ...report, shots: 'node "/opt/gdg/scripts/shots.mjs"' });
-  assert.match(t, /`node "\/opt\/gdg\/scripts\/shots\.mjs" --before https:\/\/example\.com\/ --after <1의 주소> --report <2의 파일> --upload my-org\/example --folder gdg\/galaxy-dark-20261130`/);
+  assert.match(t, /`node "\/opt\/gdg\/scripts\/shots\.mjs" --before https:\/\/example\.com\/ --serve <앱 폴더> --report <2의 파일> --upload my-org\/example --folder gdg\/galaxy-dark-20261130`/);
   assert.match(t, /그림 파일은 이 브랜치에 커밋하지 않아요/);
   assert.match(buildFixPrompt(report), /<Galaxy Dark Guard 폴더>\/scripts\/shots\.mjs/);   // 경로를 모르면 자리 표시
+});
+
+test('어둡게 보기 켬 · 끔 나누기 — 색 · 그림자 규칙은 .is-samsung.is-fdark, 캔버스 교체 함정 · 끔 확인을 안내', () => {
+  const t = buildFixPrompt(report);
+  assert.match(t, /`is-fdark` 는 \*\*어둡게 보기가 켜졌을 때만\*\*/);
+  assert.match(t, /`\.is-samsung\.is-fdark` 아래에 둬요/);
+  assert.match(t, /html\.is-samsung\.is-fdark/);          // 연한 글자 토큰 덮어쓰기
+  assert.match(t, /:is\(img, canvas\)/);                   // 캔버스 교체 함정
+  assert.match(t, /\*\*어둡게 보기를 끈\*\* 삼성 인터넷에서도 시안과 같은지/);
+  assert.match(fixFor({ kind: 'shadow', sel: '.glow', orig: 'rgba(153, 228, 255, 0.6) 0px 0px 10px' }), /\.is-samsung\.is-fdark \.glow \{ box-shadow: none; \}/);
 });

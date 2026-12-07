@@ -104,12 +104,12 @@ export function fixFor(item) {
     case 'text': {
       const a = whiteAlphaFor(orig);
       const tokenFix = a != null ? `${code(`rgba(255, 255, 255, ${a})`)}` : '같은 밝기의 흰색 + 투명도';
-      return `색을 토큰으로 쓰고 ${code('html.is-samsung')}에서 그 토큰을 ${tokenFix}로 덮어써요(원래 ${orig || '연한 색'}). 정확한 색이 꼭 필요하면 ${code('data-gdg="tint"')} + ${code(`--tint: ${orig || '<원래 색>'}`)}`;
+      return `색을 토큰으로 쓰고 ${code('html.is-samsung.is-fdark')}(어둡게 보기 켬)에서만 그 토큰을 ${tokenFix}로 덮어써요(원래 ${orig || '연한 색'}). 정확한 색이 꼭 필요하면 ${code('data-gdg="tint"')} + ${code(`--tint: ${orig || '<원래 색>'}`)}`;
     }
     case 'gradient':
       return `단색 면이면 ${code('data-gdg="face"')} + ${code('--face')}, 그림이면 단색 + 투명도 마스크로 바꾼 사본을 ${code('.is-samsung')}에서만 써요`;
     case 'clip-text':
-      return `${code(`.is-samsung ${sel} { background: none; color: #fff; -webkit-mask-image: linear-gradient(180deg, #000, rgba(0,0,0,.72)); }`)} — 흰 글자 + 마스크는 눌리지 않아요(연한 단색 글자는 눌려요)`;
+      return `${code(`.is-samsung.is-fdark ${sel} { background: none; color: #fff; -webkit-mask-image: linear-gradient(180deg, #000, rgba(0,0,0,.72)); }`)} — 흰 글자 + 마스크는 눌리지 않아요(연한 단색 글자는 눌려요). 모습이 바뀌니 어둡게 보기 켬에서만`;
     case 'line':
       return `테두리는 ${code('transparent')}로 두고 ${code('class="gdg-ring"')} + ${code(`--ring: ${orig || '#fff'}; --ring-c: ${orig || '#fff'}`)} — 글자(█)로 칠한 1px 고리`;
     case 'shadow': {
@@ -117,8 +117,8 @@ export function fixFor(item) {
       const m = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/.exec(orig);
       const light = m ? (0.299 * m[1] + 0.587 * m[2] + 0.114 * m[3]) / 255 > 0.5 : false;
       return light
-        ? `밝은 빛 그림자는 어둡게 눌려 탁해져요. ${code(`.is-samsung ${sel} { box-shadow: none; }`)}로 빛을 빼거나, 꼭 필요하면 빛을 그림(PNG)으로 만들어 ${code('data-gdg="logo"')}로 그려요`
-        : `어두운 막이면 막 요소에 ${code('data-gdg="dim"')} + 구멍 자리에 ${code('data-gdg-hole')}, ${code(`.is-samsung ${sel} { box-shadow: none; }`)} — 큰 어두운 그림자는 밝은 회청색으로 바뀌어요`;
+        ? `밝은 빛 그림자는 어둡게 눌려 탁해져요. ${code(`.is-samsung.is-fdark ${sel} { box-shadow: none; }`)}로 어둡게 보기 켬에서만 빛을 빼거나, 꼭 필요하면 빛을 그림(PNG)으로 만들어 ${code('data-gdg="logo"')}로 그려요`
+        : `어두운 막이면 막 요소에 ${code('data-gdg="dim"')} + 구멍 자리에 ${code('data-gdg-hole')}, ${code(`.is-samsung.is-fdark ${sel} { box-shadow: none; }`)} — 큰 어두운 그림자는 밝은 회청색으로 바뀌어요`;
     }
     case 'image':
       return `${code('<img>')}에 ${code('data-gdg="logo"')} — 같은 그림을 그린 캔버스로 바꿔 끼워요. 흰 단색 아이콘이면 ${code('data-gdg="icon"')}${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
@@ -180,6 +180,8 @@ export function buildFixPrompt(r) {
   L.push('## 1. 런타임 붙이기');
   L.push('먼저 프로젝트에 **자체 삼성 인터넷 대응**(`is-samsung` 클래스, 캔버스로 다시 칠하는 코드 등)이 이미 있는지 찾아 보세요. 있으면 런타임을 새로 넣지 말고 그 방식에 아래 요소를 더해요.');
   L.push('');
+  L.push('두 가지 표시를 구분해요 — `is-samsung` 은 **삼성 인터넷이면 어둡게 보기를 껐어도** 붙고, `is-fdark` 는 **어둡게 보기가 켜졌을 때만** 붙어요(흰 SVG 를 캔버스에 그려 다시 읽은 값이 250 미만이면 — 실기기 179). 런타임이 둘 다 붙여 줘요. 자체 대응이 있는데 어둡게 보기 감지가 없으면 같은 방식의 감지를 더해요. 감지 전 한순간 · 감지 실패 때는 원래 색이 나와야 안전해요.');
+  L.push('');
   if (r.hasRuntime) {
     L.push('이 사이트에는 런타임이 이미 붙어 있어요. 이 단계는 건너뛰어요.');
   } else {
@@ -215,13 +217,19 @@ export function buildFixPrompt(r) {
   L.push('');
   L.push('## 3. 규칙');
   L.push('- 바꾸는 규칙은 모두 `.is-samsung` 아래에만 둬요. 아이폰 · 크롬 화면은 그대로여야 해요.');
+  L.push('- **색 · 그림자처럼 보이는 모습을 바꾸는 규칙**(흰색 + 투명도 글자, 그림자 빼기, 그림 글자를 흰 글자로)은 `.is-samsung.is-fdark` 아래에 둬요 — 어둡게 보기를 끈 갤럭시는 시안 그대로여야 해요. 캔버스로 같은 그림 · 색을 다시 그리는 것(face · logo · icon · tint)은 켜든 끄든 같아 보여서 `.is-samsung` 이면 돼요.');
+  L.push('- 그림을 캔버스로 바꿔 끼울 때(logo 등 자체 코드로 할 때 특히):');
+  L.push('  - 시작할 때 그 `<img>` 를 잡아 두는 JS(애니메이션 · 날갯짓 등)는 교체 뒤 끊겨요 — 그때그때 찾게 바꿔요.');
+  L.push('  - CSS 가 `img` 로 고른 자리(`.x > img`, `.slot img { rotate: … }`)는 캔버스를 못 골라 크기 · 회전이 빠져요 — `:is(img, canvas)` 로 넓혀요.');
+  L.push('  - class 뿐 아니라 `data-` 속성 · 인라인 style 도 옮기고, 해상도는 (offset 크기 × 앱 배율 × devicePixelRatio, 최소 원본 크기)로 그려요 — 기울어 움직이는 요소는 getBoundingClientRect 로 재면 틀려요.');
   L.push('- `--face` · `--tint` 에는 시안의 **원래 색**을 그대로 넣어요(위에 적힌 값).');
   L.push('- 선택자는 찾기 쉽게 적은 이름이라 실제 코드와 다를 수 있어요. 못 찾으면 글자로 찾고, 그래도 없으면 건너뛰고 알려 주세요.');
   L.push('- 같은 컴포넌트가 여러 화면에 있으면 컴포넌트 쪽에서 한 번에 고쳐요.');
   L.push('');
   L.push('## 4. 확인');
   L.push(`- 비교 뷰어${r.viewer ? `(${r.viewer})` : ''}에서 '대응 후' · '비교'로 열어 위 요소가 위험 목록에서 빠지고 '지킨 요소'에 들어오는지 봐요.`);
-  L.push('- 마무리 전에 삼성 리모트 테스트 랩에서 실기기(어둡게 보기 켬)로 한 번 봐요.');
+  L.push('- **어둡게 보기를 끈** 삼성 인터넷에서도 시안과 같은지 봐요 — 색 · 그림자 규칙이 `.is-fdark` 없이 걸리면 끔 상태가 시안과 달라져요.');
+  L.push('- 마무리 전에 삼성 리모트 테스트 랩에서 실기기로 어둡게 보기 켬 · 끔을 한 번씩 봐요.');
   L.push('');
   /* 저장소에 올리기 — 붙여 넣기 한 번으로 PR 까지. 기본 브랜치는 합치면 바로 배포되는 저장소가 있어서 건드리지 않는다 */
   const day = String(r.createdAt || new Date().toISOString()).slice(0, 10).replace(/-/g, '');
@@ -235,10 +243,10 @@ export function buildFixPrompt(r) {
   const repoArg = repoName ? `${repoName.owner}/${repoName.repo}` : '<이 저장소 owner/name>';
   const cmd = r.shots || 'node "<Galaxy Dark Guard 폴더>/scripts/shots.mjs"';
   L.push('- **전 · 후 비교 그림**을 만들어 PR 본문에 넣어요(어디가 대응됐는지 리뷰어가 바로 보게):');
-  L.push('  1. 고친 코드를 내 컴퓨터에서 띄워요 — 저장소의 개발 서버 명령을 쓰고, 없으면 그 앱 폴더에서 `python3 -m http.server 4321` 처럼요. 그 주소가 "대응 후"예요.');
+  L.push('  1. "대응 후"로 쓸 고친 코드를 정해요 — 정적 파일 앱이면 그 **앱 폴더**를 아래 `--serve` 로 넘겨요(도구가 CORS 를 허용한 서버를 직접 띄워 마스크 아이콘 · 글꼴이 실기기처럼 보여요). 빌드가 필요한 앱이면 개발 서버를 띄우고 그 주소를 `--after <주소>` 로 넘겨요(`python3 -m http.server` 처럼 CORS 를 안 보내는 서버는 마스크 아이콘이 빠져 보일 수 있어요).');
   L.push('  2. 이 요청서 전체를 파일로 저장해요(예: 임시 폴더의 `gdg-request.md`).');
-  L.push(`  3. \`${cmd} --before ${r.site} --after <1의 주소> --report <2의 파일> --upload ${repoArg} --folder ${branch}\``);
-  L.push(`     — 갤럭시 칸을 찍어 대응 전 · 후를 나란히 붙이고, 저장소의 \`gdg-shots\` 브랜치(그림 전용 · main 과 섞이지 않음)에 올린 뒤 PR 본문에 붙일 마크다운을 보여 줘요.`);
+  L.push(`  3. \`${cmd} --before ${r.site} --serve <앱 폴더> --report <2의 파일> --upload ${repoArg} --folder ${branch}\` (개발 서버면 \`--serve <앱 폴더>\` 대신 \`--after <주소>\`)`);
+  L.push(`     — 갤럭시 칸을 어둡게 보기 **켬**(대응 전 · 후)과 **끔**(시안 · 대응 전 · 후)으로 찍어 붙이고, 저장소의 \`gdg-shots\` 브랜치(그림 전용 · main 과 섞이지 않음)에 올린 뒤 PR 본문에 붙일 마크다운을 보여 줘요. 끔 그림이 시안과 다르면 색 · 그림자 규칙이 \`.is-fdark\` 없이 걸린 거라 고쳐요.`);
   L.push('  4. 그 마크다운을 PR 본문의 "전 · 후 비교" 칸에 그대로 넣어요. 그림 파일은 이 브랜치에 커밋하지 않아요.');
   L.push('  - 크롬이 없거나 캡처 · 올리기가 막히면 PR 은 그대로 올리고, 본문에 못 넣은 이유를 적어요.');
   L.push(`- 브랜치를 원격에 올리고 ${repoName ? `\`${repoName.owner}/${repoName.repo}\` 에 ` : ''}PR 을 열어요(\`gh pr create\` 가 있으면 그걸로). PR 템플릿 · 브랜치 이름 규칙 · CONTRIBUTING 이 있으면 그걸 먼저 따라요.`);

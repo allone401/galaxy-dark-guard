@@ -7,6 +7,8 @@
      --report <파일>     수정 요청서(.md) — 담은 화면의 주소마다 찍는다(없으면 시작 주소 한 장)
      --out <폴더>        그림을 둘 곳(기본: 임시 폴더 — 프로젝트 폴더에 그림이 남아 커밋되지 않게)
      --motion            움직임을 그대로 두고 찍기(기본은 '동작 줄이기'로 찍어 두 장이 같은 순간이 되게)
+     --serve <폴더>      고친 앱 폴더를 CORS 를 허용한 서버로 직접 띄워 '대응 후'로 쓴다(마스크 · 글꼴이 실기기처럼 보이게)
+     --no-off            어둡게 보기 '끔' 비교(시안 · 대응 전 · 대응 후)를 찍지 않기
      --upload <owner/repo> --folder <이름>
                          그 저장소의 gdg-shots 브랜치(그림 전용, main 과 섞이지 않음)에 올리고 PR 본문용 마크다운을 낸다
    크롬 · 엣지 · 크로미움 중 하나가 있어야 해요(CHROME_PATH 로 직접 정할 수도 있어요). */
@@ -14,7 +16,9 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import http from 'node:http';
+import { stat } from 'node:fs/promises';
 import net from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { parseFixReport } from '../apps/viewer/fix-prompt.js';
@@ -26,7 +30,7 @@ const MAX_SCREENS = 6;
 
 /* ── 인자 ── */
 export function parseArgs(argv) {
-  const o = { out: '' };
+  const o = { out: '', off: true };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = argv[i + 1];
@@ -37,6 +41,8 @@ export function parseArgs(argv) {
     else if (k === '--upload') { o.upload = v; i++; }
     else if (k === '--folder') { o.folder = v; i++; }
     else if (k === '--motion') o.motion = true;
+    else if (k === '--no-off') o.off = false;
+    else if (k === '--serve') { o.serve = v; i++; }
     else if (k === '--help' || k === '-h') o.help = true;
   }
   return o;
@@ -64,14 +70,44 @@ export function plannedShots({ before, after, report }) {
   return { shots, hidden: [...new Set(hidden)] };
 }
 
-/* PR 본문에 붙일 마크다운 */
+/* PR 본문에 붙일 마크다운 — 어둡게 보기 켬(전 · 후) · 끔(시안 · 전 · 후) */
 export function shotsMarkdown({ repo, folder, files, hidden = [] }) {
   const url = (f) => `https://github.com/${repo}/blob/${SHOTS_BRANCH}/${folder}/${f.name}?raw=true`;
-  const L = ['## 전 · 후 비교 (갤럭시 어둡게 보기 · 시뮬레이터)', '', '왼쪽은 지금 배포본(이미 있던 삼성 대응 포함), 오른쪽은 이 PR 이에요. 빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = **이 PR 로 새로 지킨 요소**. 두 장을 같은 순간으로 맞추려고 \'동작 줄이기\' 상태로 찍어서, 날아다니는 그림 같은 움직이는 요소는 빠질 수 있어요.', ''];
-  for (const f of files) L.push(`**${f.heading}**`, '', `![${f.heading} — 대응 전 · 후](${url(f)})`, '');
+  const on = files.filter((f) => f.kind !== 'off');
+  const off = files.filter((f) => f.kind === 'off');
+  const L = ['## 전 · 후 비교 (갤럭시 삼성 인터넷 · 시뮬레이터)', ''];
+  L.push('### 어둡게 보기 켬', '', '왼쪽은 지금 배포본(이미 있던 삼성 대응 포함), 오른쪽은 이 PR 이에요. 빨간 테두리 = 어둡게 눌리는 요소 · 초록 테두리 = **이 PR 로 새로 지킨 요소**.', '');
+  for (const f of on) L.push(`**${f.heading}**`, '', `![${f.heading} — 어둡게 보기 켬 · 대응 전 · 후](${url(f)})`, '');
+  if (off.length) {
+    L.push('### 어둡게 보기 끔 — 시안과 같아야 해요', '', '삼성 인터넷에서 어둡게 보기를 끈 화면이에요. 색 · 그림자 규칙은 어둡게 보기 켬에서만 걸려야 해서, 세 화면이 같아야 해요.', '');
+    for (const f of off) L.push(`**${f.heading}**`, '', `![${f.heading} — 어둡게 보기 끔 · 시안 · 대응 전 · 후](${url(f)})`, '');
+  }
   if (hidden.length) L.push(`숨은 화면(${hidden.join(' · ')})은 주소로 바로 열 수 없어 찍지 못했어요.`, '');
-  L.push('> 시뮬레이터로 그린 근사 화면이에요. 최종 확인은 갤럭시 실기기(어둡게 보기 켬)로 해 주세요.');
+  L.push("> 시뮬레이터로 그린 근사 화면이에요. 두 장을 같은 순간으로 맞추려고 '동작 줄이기' 상태로 찍어서 날아다니는 그림 같은 움직이는 요소는 빠질 수 있어요. 최종 확인은 갤럭시 실기기(어둡게 보기 켬 · 끔)로 해 주세요.");
   return L.join('\n');
+}
+
+/* 고친 앱 폴더를 띄우는 정적 서버 — 모든 응답에 CORS 허용. 뷰어가 <base> 로 원래 주소의 자원을 받는데,
+   CSS 마스크 그림 · 웹 글꼴은 CORS 로 받아서 보통 정적 서버(python -m http.server 등)로는 막힌다 */
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json' };
+export async function serveDir(dir) {
+  const root = resolve(dir);
+  const server = http.createServer(async (req, res) => {
+    let file;
+    try { file = resolve(root, '.' + decodeURIComponent(new URL(req.url, 'http://x').pathname)); } catch (e) { res.statusCode = 400; return res.end(); }
+    if (file !== root && !file.startsWith(root + sep)) { res.statusCode = 403; return res.end(); }
+    try {
+      if ((await stat(file)).isDirectory()) file = join(file, 'index.html');
+      const data = await readFile(file);
+      res.setHeader('content-type', TYPES[extname(file).toLowerCase()] || 'application/octet-stream');
+      res.setHeader('access-control-allow-origin', '*');
+      res.setHeader('cache-control', 'no-store');
+      res.end(data);
+    } catch (e) { res.statusCode = 404; res.end('not found'); }
+  });
+  const port = await freePort();
+  await new Promise((ok) => server.listen(port, '127.0.0.1', ok));
+  return { url: `http://127.0.0.1:${port}/`, stop: () => server.close() };
 }
 
 /* ── 크롬 찾기 ── */
@@ -176,6 +212,33 @@ async function compose(cdp, sessionId, { heading, site, before, after, motion = 
   return Buffer.from(shot.data, 'base64');
 }
 
+/* 어둡게 보기 끔 — 시안(일반 브라우저) · 끔 대응 전 · 끔 대응 후 세 칸을 한 장에. 갤럭시 크기(412 × 915)로 프록시 화면을 띄워 찍는다 */
+async function shootOff(cdp, sessionId, viewerUrl, { heading, site, before, after }) {
+  const px = (mode, u) => `${viewerUrl}/api/proxy?mode=${mode}&url=${encodeURIComponent(u)}`;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const cell = (cls, title, tag, note, src) => `<figure class="${cls}"><figcaption>${title}<span>${tag}</span><small>${note}</small></figcaption><div class="ph"><iframe src="${esc(src)}" onload="window.__n=(window.__n||0)+1"></iframe></div></figure>`;
+  const html = `<!doctype html><meta charset="utf-8"><style>
+    body{margin:0;background:#0F1218} #card{display:inline-block;padding:28px 32px 24px;color:#EDF0F6;font:15px/1.5 -apple-system,'Apple SD Gothic Neo','Malgun Gothic',system-ui,sans-serif}
+    h1{margin:0 0 4px;font-size:20px} p{margin:0 0 20px;color:#AEB5C4;font-size:13px} .row{display:flex;gap:24px;align-items:flex-start}
+    figure{margin:0;text-align:center} figcaption{margin:0 0 10px;font-weight:600} figcaption span{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:6px;font-size:12px;background:#232836;color:#C9CED8}
+    figcaption small{display:block;margin-top:2px;color:#8890A0;font-weight:400;font-size:12px} .b span{background:#3A1D22;color:#FF9AA2} .a span{background:#14331F;color:#7EE2A0}
+    .ph{width:412px;height:915px;border-radius:28px;overflow:hidden;box-shadow:0 0 0 10px #1C1D21,0 0 0 11px #34363c;margin:12px} iframe{width:412px;height:915px;border:0;display:block;background:#fff}
+    .legend{margin-top:18px;color:#8890A0;font-size:12px}</style>
+    <div id="card"><h1>${esc(heading)} — 어둡게 보기 끔</h1><p>${esc(site)} · 삼성 인터넷에서 어둡게 보기를 끈 화면 · 세 화면이 같아야 해요</p>
+    <div class="row">${cell('o', '시안', '일반 브라우저', '지금 배포본 · 삼성 아님', px('orig', before))}${cell('b', '끔 · 대응 전', '지금 배포본', '삼성 인터넷 · 어둡게 보기 끔', px('sam-light', before))}${cell('a', '끔 · 대응 후', '이 PR', '삼성 인터넷 · 어둡게 보기 끔', px('sam-light', after))}</div>
+    <p class="legend">색 · 그림자를 바꾸는 규칙은 어둡게 보기 켬(.is-fdark)에서만 걸려야 해요 — 끔 화면이 시안과 다르면 규칙이 새는 거예요</p></div>`;
+  /* 틀 페이지는 뷰어 서버 주소(localhost)에서 그린다 — data: 주소에서는 크롬이 localhost 화면을 칸에 넣지 못하게 막는다(사설망 접근 보호) */
+  const ev = async (expression) => (await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
+  await cdp.send('Page.navigate', { url: `${viewerUrl}/__gdg-shots-off` }, sessionId);
+  await sleep(400);
+  await ev(`(() => { document.open(); document.write(${JSON.stringify(html)}); document.close(); return true; })()`);
+  await ev(`(async () => { const t0 = Date.now(); while ((window.__n || 0) < 3 && Date.now() - t0 < 30000) await new Promise((r) => setTimeout(r, 300)); return window.__n || 0; })()`);
+  await sleep(3500);   // 늦게 뜨는 그림 · 글꼴
+  const box = await ev('(() => { const r = document.getElementById("card").getBoundingClientRect(); return { w: Math.ceil(r.width), h: Math.ceil(r.height) }; })()');
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: box.w, height: box.h, scale: 1 }, captureBeyondViewport: true }, sessionId);
+  return Buffer.from(shot.data, 'base64');
+}
+
 /* ── gdg-shots 브랜치에 올리기 — 그림만 담는 브랜치라 main · PR 의 바뀐 파일에 섞이지 않는다 ── */
 export async function uploadShots({ repo, folder, files, run = ghRunner() }) {
   if (!REPO_RE.test(repo)) throw new Error('저장소 이름이 올바르지 않아요(owner/name)');
@@ -203,11 +266,14 @@ export async function uploadShots({ repo, folder, files, run = ghRunner() }) {
 /* ── 실행 ── */
 async function main() {
   const o = parseArgs(process.argv.slice(2));
-  if (o.help || !o.before || !o.after) {
-    console.log('사용: node scripts/shots.mjs --before <지금 배포본 주소> --after <고친 코드 주소> [--report 요청서.md] [--out 폴더] [--upload owner/repo --folder 이름]');
+  if (o.help || !o.before || (!o.after && !o.serve)) {
+    console.log('사용: node scripts/shots.mjs --before <지금 배포본 주소> (--after <고친 코드 주소> | --serve <고친 앱 폴더>) [--report 요청서.md] [--out 폴더] [--no-off] [--motion] [--upload owner/repo --folder 이름]');
     process.exit(o.help ? 0 : 1);
   }
   const report = o.report ? parseFixReport(await readFile(o.report, 'utf8')) : null;
+  /* --serve — 고친 앱 폴더를 CORS 를 허용한 서버로 띄워 '대응 후' 주소로 쓴다 */
+  const served = o.serve ? await serveDir(o.serve) : null;
+  if (served) { o.after = o.after ? new URL(new URL(o.after).pathname + new URL(o.after).search + new URL(o.after).hash, served.url).href : served.url; console.log(`· 고친 앱 폴더를 띄웠어요 → ${o.after}`); }
   const { shots, hidden } = plannedShots({ before: o.before, after: o.after, report });
   const bin = chromeCandidates().find((p) => existsSync(p));
   if (!bin) { console.error('크롬 · 엣지 · 크로미움을 찾지 못했어요. 설치하거나 CHROME_PATH 로 경로를 알려 주세요.'); process.exit(2); }
@@ -235,11 +301,18 @@ async function main() {
       const both = await compose(cdp, sessionId, { heading: s.heading, site, before, after, motion: !!o.motion });
       const n = i + 1;
       for (const [name, data] of [[`before-${n}.png`, before], [`after-${n}.png`, after], [`compare-${n}.png`, both]]) await writeFile(join(out, name), data);
-      files.push({ name: `compare-${n}.png`, heading: s.heading, data: both });
+      files.push({ name: `compare-${n}.png`, heading: s.heading, data: both, kind: 'on' });
+      if (o.off) {
+        console.log(`· ${s.heading} — 어둡게 보기 끔(시안 · 대응 전 · 후) 찍는 중…`);
+        const offPng = await shootOff(cdp, sessionId, `http://localhost:${viewer.port}`, { heading: s.heading, site, before: s.before, after: s.after });
+        await writeFile(join(out, `off-${n}.png`), offPng);
+        files.push({ name: `off-${n}.png`, heading: s.heading, data: offPng, kind: 'off' });
+      }
     }
   } finally {
     cdp.close();
     viewer.stop();
+    if (served) served.stop();
     await rm(tmp, { recursive: true, force: true }).catch(() => {});
   }
   console.log(`✓ 비교 그림 ${files.length}장 → ${out}`);

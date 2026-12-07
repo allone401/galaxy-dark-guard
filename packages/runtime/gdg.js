@@ -152,17 +152,35 @@
     img.dataset.gdgDone = '1';
     var draw = function () {
       var cv = doc.createElement('canvas');
+      cv.className = img.className + ' gdg-logo';   // 자리 · 크기 · 애니메이션은 같은 클래스가 맡는다
+      /* data- 속성도 옮긴다 — 그 속성으로 요소를 찾는 JS · CSS 가 교체 뒤에도 잡도록 */
+      for (var i = 0; i < img.attributes.length; i++) {
+        var a = img.attributes[i];
+        if (a.name.indexOf('data-') === 0 && a.name !== 'data-gdg-done') cv.setAttribute(a.name, a.value);
+      }
+      var st = img.getAttribute('style');
+      if (st) cv.setAttribute('style', st);
+      /* 해상도 — 보이는 크기(offset, 기울기 · 회전 빼고) × 화면 배율, 원본보다 작게는 그리지 않는다. 크기가 바뀌면 다시 그린다 */
+      var paint = function () {
+        var k = window.devicePixelRatio || 1;
+        var w = Math.max(img.naturalWidth, Math.round(cv.offsetWidth * k));
+        var h = Math.max(img.naturalHeight, Math.round(cv.offsetHeight * k));
+        if (!w || !h || (cv.width === w && cv.height === h && cv.getAttribute('data-gdg-painted'))) return;
+        cv.width = w;
+        cv.height = h;
+        cv.setAttribute('data-gdg-painted', '1');
+        cv.getContext('2d').drawImage(img, 0, 0, w, h);
+      };
       cv.width = img.naturalWidth;
       cv.height = img.naturalHeight;
       cv.getContext('2d').drawImage(img, 0, 0);
-      cv.className = img.className + ' gdg-logo';   // 자리 · 크기 · 애니메이션은 같은 클래스가 맡는다
-      var st = img.getAttribute('style');
-      if (st) cv.setAttribute('style', st);
       if (img.hasAttribute('width')) cv.style.width = img.getAttribute('width') + 'px';
       if (img.hasAttribute('height')) cv.style.height = img.getAttribute('height') + 'px';
       if (img.alt) { cv.setAttribute('role', 'img'); cv.setAttribute('aria-label', img.alt); }
       else cv.setAttribute('aria-hidden', 'true');
       img.replaceWith(cv);
+      paint();
+      if (window.ResizeObserver) new ResizeObserver(paint).observe(cv);
     };
     if (img.complete && img.naturalWidth) draw();
     else img.addEventListener('load', draw, { once: true });
