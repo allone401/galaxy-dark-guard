@@ -141,6 +141,70 @@
   }
   function mapLine(c, cal) { cal = cal || CAL; return mapLift(c, cal.line, cal); }
 
+  /* 어두운 시트 · 창의 경계 — 어두운 막(scrim) 위에 뜬 어두운 판은 평소에는 막 너머 화면이 비쳐 경계가 보인다.
+     어둡게 보기는 어두운 CSS 바탕도 손댄다(코치마크 판이 살짝 바뀜 — 갤럭시 10-28, 동의 시트가 거의 검정 — 폴드 12-07).
+     판이 더 검게 눌리거나 뒤 화면까지 눌려 막이 검어지면 판과 막이 구분되지 않는다.
+     가장 나쁜 경우(막 너머가 검정)의 막 밝기와 판 밝기를 견주고, 판 자신의 경계(테두리 · 고리 · 빛)가 남는지 본다.
+     같은 색 캔버스로 칠한 판은 지켜진 것으로 본다(색이 그대로 — 코치마크 판과 같은 방식) */
+  var EDGE = { panelBelow: 0.4, minGap: 0.1, scrimMin: 0.2, scrimMax: 0.97, minArea: 20000 };
+  function over(top, under) {
+    var a = top.a;
+    return { r: top.r * a + under.r * (1 - a), g: top.g * a + under.g * (1 - a), b: top.b * a + under.b * (1 - a), a: 1 };
+  }
+  function isScrim(c) { return !!c && c.a >= EDGE.scrimMin && c.a <= EDGE.scrimMax && lightness(c) < EDGE.panelBelow; }
+  /* panel: 판 바탕색 · scrim: 막 색 · edges: 판 둘레에 그려지는 색들(테두리 · 그림자 · 가상 요소 · █ 고리) */
+  function edgeLost(panel, scrim, edges) {
+    if (!panel || panel.a < 0.9 || !isScrim(scrim)) return false;
+    var pl = lightness(panel);
+    if (pl >= EDGE.panelBelow) return false;
+    if (Math.abs(pl - lightness(over(scrim, { r: 0, g: 0, b: 0, a: 1 }))) >= EDGE.minGap) return false;
+    for (var i = 0; i < (edges || []).length; i++) {
+      var e = edges[i];
+      if (e && e.a > 0.05 && lightness(over(e, panel)) - pl >= EDGE.minGap) return false;
+    }
+    return true;
+  }
+  /* 요소에서 판 · 막 · 경계를 읽는다. 시트 · 창처럼 떠 있는 판만(대화 상자 · aria-modal · 위로 3단계 안에 고정 상자) */
+  function sheetEdge(el, gcs) {
+    var bg = parseColor(gcs(el).backgroundColor);
+    if (!bg || bg.a < 0.9 || lightness(bg) >= EDGE.panelBelow) return null;
+    var floats = el.localName === 'dialog' || el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true';
+    for (var f = el, k = 0; !floats && f && k < 4; f = f.parentElement, k++) if (gcs(f).position === 'fixed') floats = true;
+    if (!floats) return null;
+    var scrim = null;
+    if (el.localName === 'dialog') { try { scrim = parseColor(gcs(el, '::backdrop').backgroundColor); } catch (e) { scrim = null; } if (!isScrim(scrim)) scrim = null; }
+    for (var a = el, i = 0; !scrim && a && a.parentElement && i < 3; a = a.parentElement, i++) {
+      var par = a.parentElement;
+      for (var s = par.firstElementChild; s && !scrim; s = s.nextElementSibling) {
+        if (s === a) continue;
+        var scs = gcs(s);
+        if ((scs.position === 'absolute' || scs.position === 'fixed') && scs.top === '0px' && scs.left === '0px' && isScrim(parseColor(scs.backgroundColor))) scrim = parseColor(scs.backgroundColor);
+      }
+      var pcs = gcs(par);
+      if (!scrim && pcs.position === 'fixed' && isScrim(parseColor(pcs.backgroundColor))) scrim = parseColor(pcs.backgroundColor);
+    }
+    if (!scrim) return null;
+    var cs = gcs(el), edges = [];
+    ['Top', 'Right', 'Bottom', 'Left'].forEach(function (sd) {
+      if (parseFloat(cs['border' + sd + 'Width']) > 0 && cs['border' + sd + 'Style'] !== 'none') edges.push(parseColor(cs['border' + sd + 'Color']));
+    });
+    if (parseFloat(cs.outlineWidth) > 0 && cs.outlineStyle !== 'none') edges.push(parseColor(cs.outlineColor));
+    (String(cs.boxShadow).match(COLOR_RE) || []).forEach(function (t) { edges.push(parseColor(t)); });
+    ['::before', '::after'].forEach(function (p) {
+      var ps = gcs(el, p);
+      if (!ps.content || ps.content === 'none' || ps.content === 'normal' || ps.display === 'none') return;
+      edges.push(parseColor(ps.backgroundColor));
+      if (ps.content.indexOf('█') >= 0) edges.push(parseColor(ps.color));   // 런타임 .gdg-ring — 글자(█)로 칠한 1px 고리
+      if (parseFloat(ps.borderTopWidth) > 0 && ps.borderTopStyle !== 'none') edges.push(parseColor(ps.borderTopColor));
+    });
+    /* 스크롤되는 판은 고리를 감싸는 요소에 단다 — 바로 위 요소의 █ 고리도 판의 경계로 본다 */
+    if (el.parentElement && el.parentElement.children.length <= 2) {
+      var pp = gcs(el.parentElement, '::before');
+      if (pp.content && pp.content.indexOf('█') >= 0) edges.push(parseColor(pp.color));
+    }
+    return { lost: edgeLost(bg, scrim, edges), bg: bg, scrim: scrim };
+  }
+
   /* background-image 의 첫 url() — data: SVG 처럼 안에 따옴표 · 괄호가 든 주소도 읽는다 */
   function firstUrl(str) {
     var m = /url\(\s*"((?:[^"\\]|\\.)*)"\s*\)|url\(\s*'((?:[^'\\]|\\.)*)'\s*\)|url\(\s*([^)\s]+)\s*\)/.exec(str || '');
@@ -347,7 +411,8 @@
       var name = el.localName;
       if (SKIP[name]) return;
       var cs = getComputedStyle(el);
-      if (cs.display === 'none') return;
+      /* 전체 검사는 숨은 판(hidden 으로 감춘 시트 · 창) 자신의 바탕도 본다 — 안의 글자만 보고 판을 놓치지 않게 */
+      if (cs.display === 'none' && !plan.full) return;
       var d = decide(cs, false);
       var out = d.out, why = d.why;
       var rect = null;
@@ -406,6 +471,15 @@
         var owner = el.ownerSVGElement || el.closest('svg');
         if (owner) plan.svgRisk.add(owner);
       } else if (why) kind = why;
+      /* 어두운 막 위의 어두운 시트 · 창 — 칠은 그대로라도 경계가 사라진다 */
+      var edgeBg = null;
+      if (!kind && !(SHAPES[name] || name === 'stop')) {
+        var se = sheetEdge(el, function (e, p) { return getComputedStyle(e, p || null); });
+        if (se && se.lost && area() >= EDGE.minArea) {
+          if (isProtected(el)) protectedEls.add(el);
+          else { kind = 'edge'; edgeBg = se.bg; }
+        }
+      }
       /* 원래 값 — 고칠 때 그대로 쓴다(면은 원래 배경색, 글자는 원래 색, 그림은 주소) */
       var info = null;
       if (kind) {
@@ -416,6 +490,7 @@
         else if (kind === 'image' || kind === 'image-unknown') orig = src || '';
         else if (kind === 'gradient' || kind === 'clip-text') orig = cs.backgroundImage;
         else if (kind === 'shadow') orig = cs.boxShadow;
+        else if (kind === 'edge') orig = hexOf(edgeBg);
         if (/^data:/.test(orig)) orig = orig.slice(0, 40) + '…';
         info = { orig: orig.length > 160 ? orig.slice(0, 160) + '…' : orig };
       }
@@ -1166,6 +1241,8 @@
       if (/url\(/.test(st.bgi || '')) return 'image';
       var hasBg = (function (c) { return !!c && c.a > 0.1; })(parseColor(st.bg));
       if (bright(st.bg)) return 'surface';
+      var se = sheetEdge(el, function (e, p) { return getComputedStyle(e, p || null); });
+      if (se) return 'edge';   // 어두운 막 위의 어두운 시트 · 창 — 실기기에서 경계가 사라진 곳
       if (!hasBg && parseFloat(st.bw) > 0 && st.bs !== 'none' && bright(st.bc)) return 'line';
       if (textOf(el)) return 'text';
       if (st.shadow && st.shadow !== 'none') return 'shadow';
@@ -1341,6 +1418,7 @@
     mapLine: mapLine,
     mapGradient: mapGradient,
     mapShadow: mapShadow,
+    edgeLost: edgeLost,
     classifyPixels: classifyPixels,
     hexOf: hexOf,
     firstUrl: firstUrl

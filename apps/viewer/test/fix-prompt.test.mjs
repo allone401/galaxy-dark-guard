@@ -149,3 +149,12 @@ test('어둡게 보기 켬 · 끔 나누기 — 색 · 그림자 규칙은 .is-s
   assert.match(t, /\*\*어둡게 보기를 끈\*\* 삼성 인터넷에서도 시안과 같은지/);
   assert.match(fixFor({ kind: 'shadow', sel: '.glow', orig: 'rgba(153, 228, 255, 0.6) 0px 0px 10px' }), /\.is-samsung\.is-fdark \.glow \{ box-shadow: none; \}/);
 });
+
+test('시트 경계 — 같은 색 캔버스 면 먼저, 스크롤 판은 감싸는 요소에, 약하면 █ 고리(어둡게 보기 켬에서만)', () => {
+  const t = fixFor({ kind: 'edge', sel: '.consent__panel', orig: '#141417' });
+  assert.match(t, /\.is-samsung \.consent__panel \{ --face: #141417; \}/);
+  assert.match(t, /감싸는/);
+  assert.match(t, /\.is-samsung \.consent__panel \{ background: transparent; \}/);
+  assert.match(t, /html\.is-samsung\.is-fdark \.consent__panel \{ --ring-c: rgba\(255, 255, 255, 0\.14\); \}/);
+  assert.ok(t.indexOf('--face') < t.indexOf('gdg-ring'), '캔버스 면이 먼저');
+});

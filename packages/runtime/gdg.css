@@ -35,7 +35,7 @@
 
 /* 1px 고리 — 테두리 칸은 투명하게 두고 가상 요소로 그린다. 삼성 인터넷에서는 글자(█)로 채워 눌리지 않게 한다.
    쓰는 요소: class="gdg-ring" + --ring(평소 고리 칠) + --ring-c(삼성 고리 색). ::before 를 이 규칙에 내준다. */
-.gdg-ring { position: relative; }
+:where(.gdg-ring) { position: relative; }   /* 우선순위 0 — 이미 position 이 있는 시트 · 창(fixed · absolute)은 그대로 */
 .gdg-ring::before {
   content: "";
   position: absolute;

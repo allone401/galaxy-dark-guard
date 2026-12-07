@@ -89,3 +89,19 @@ test('배경의 첫 url() — 따옴표 · 괄호가 든 data: SVG 도', () => {
   assert.equal(sim.firstUrl('url("say \\"hi\\".png")'), 'say "hi".png');
   assert.equal(sim.firstUrl('none'), null);
 });
+
+test('시트 경계 — 어두운 막 위의 어두운 판은 경계가 사라진다(폴드 동의 시트)', () => {
+  const panel = C('rgb(20, 20, 23)');
+  const scrim = C('rgba(10, 10, 10, 0.7)');
+  assert.equal(sim.edgeLost(panel, scrim, []), true);
+  /* 흰색+투명도 █ 고리(런타임 .gdg-ring)나 밝은 테두리가 있으면 경계가 남는다 */
+  assert.equal(sim.edgeLost(panel, scrim, [C('rgba(255, 255, 255, 0.14)')]), false);
+  assert.equal(sim.edgeLost(panel, scrim, [C('#3A3A44')]), false);
+  /* 어두운 그림자는 검어진 막 위에서 도움이 안 된다 */
+  assert.equal(sim.edgeLost(panel, scrim, [C('rgba(0, 0, 0, 0.5)')]), true);
+  /* 판이 막보다 충분히 밝으면 · 막이 아니면 · 판이 밝으면 해당 없음 */
+  assert.equal(sim.edgeLost(C('#33333B'), scrim, []), false);
+  assert.equal(sim.edgeLost(panel, C('rgba(10, 10, 10, 0)'), []), false);
+  assert.equal(sim.edgeLost(C('#FFFFFF'), scrim, []), false);
+  assert.equal(sim.edgeLost(C('rgba(20, 20, 23, 0.5)'), scrim, []), false);
+});

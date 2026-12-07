@@ -72,7 +72,8 @@ const KIND_TITLE = {
   shadow: '그림자 · 막이 회청색이 돼요',
   image: '밝은 그림이 눌려요',
   'image-unknown': '그림 밝기를 읽지 못했어요(밝으면 눌려요)',
-  svg: 'SVG 칠이 눌려요'
+  svg: 'SVG 칠이 눌려요',
+  edge: '어두운 시트 · 창이 뒤 막과 구분되지 않아요'
 };
 
 function hexRgb(hex) {
@@ -126,6 +127,12 @@ export function fixFor(item) {
       return `그림이 밝으면 ${code('data-gdg="logo"')}, 어두우면 그대로 둬요${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
     case 'svg':
       return `인라인 SVG 는 ${code('<img>')}로 빼서 ${code('data-gdg="logo"')}, 그라데이션 SVG 면 단색 + 투명도 마스크 사본으로`;
+    case 'edge':
+      return `어두운 막 위에 뜬 어두운 판이에요. 어둡게 보기가 어두운 CSS 바탕도 더 검게 눌러(폴드는 거의 검정) 뒤 막과 구분되지 않아요. ` +
+        `① 같은 색 캔버스 면으로 칠해요 — 판에 ${code('data-gdg="face"')} · CSS ${code(`.is-samsung ${sel} { --face: ${orig || '<판 색>'}; }`)}(색이 그대로라 눌리지 않아요). ` +
+        `② 판이 스크롤 상자(${code('overflow: auto')})면 판 안의 캔버스는 내용과 같이 움직여 처음 한 화면만 칠해져요 — 판을 감싸는 같은 크기 · 스크롤 안 되는 요소에 ${code('data-gdg="face"')}를 달고 ${code(`.is-samsung ${sel} { background: transparent; }`)}, 올라오는 움직임(animation)도 감싸는 요소로 옮겨요. ` +
+        `③ 그래도 경계가 약하면 어둡게 보기 켬에서만 흰색+투명도 █ 고리 — ${code('class="gdg-ring"')} + ${code(`html.is-samsung.is-fdark ${sel} { --ring-c: rgba(255, 255, 255, 0.14); }`)}. 빛 그림자(${code('box-shadow')})는 폴드에서 거의 검게 눌려서 경계로 못 써요. ` +
+        `같은 바탕 색을 쓰는 다른 시트 · 창도 같이 고쳐요`;
     default:
       return '요소를 확인해 주세요';
   }

@@ -19,7 +19,8 @@ const KIND = {
   shadow: { t: '그림자가 회청색이 돼요', fix: '어두운 막이면 <code>data-gdg="dim"</code> + <code>[data-gdg-hole]</code>' },
   image: { t: '밝은 그림이 눌려요', fix: '<code>data-gdg="logo"</code> — 같은 그림을 그린 캔버스로 바꿔 끼워요' },
   'image-unknown': { t: '그림 밝기를 읽지 못했어요', fix: '밝은 그림이면 눌려요. 밝다면 <code>data-gdg="logo"</code>' },
-  svg: { t: 'SVG 칠이 눌려요', fix: '<code>&lt;img&gt;</code>로 빼서 <code>data-gdg="logo"</code>, 또는 마스크 사본(2단계 자동 수정)' }
+  svg: { t: 'SVG 칠이 눌려요', fix: '<code>&lt;img&gt;</code>로 빼서 <code>data-gdg="logo"</code>, 또는 마스크 사본(2단계 자동 수정)' },
+  edge: { t: '시트 · 창이 뒤 막과 구분되지 않아요', fix: '어두운 판 바탕도 더 검게 눌려요. 같은 색 캔버스 면 <code>data-gdg="face"</code> + <code>--face: 판 색</code>(스크롤되는 판이면 감싸는 요소에), 약하면 <code>.gdg-ring</code> 고리' }
 };
 const READY_WAIT = 3500;
 

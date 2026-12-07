@@ -12,9 +12,9 @@ export const OUTCOMES = ['pending', 'ok', 'fail'];
 export const SOURCES = ['open', 'reload', 'record', 'replay'];
 export const VERDICTS = ['hit', 'false', 'miss'];
 export const STATES = ['before', 'after'];   // 실기기가 어느 갤럭시 칸과 같은 상태인가 — 대응 코드 없음 · 있음
-export const KINDS = ['surface', 'text', 'gradient', 'clip-text', 'line', 'shadow', 'image', 'image-unknown', 'svg', 'other'];
+export const KINDS = ['surface', 'text', 'gradient', 'clip-text', 'line', 'shadow', 'image', 'image-unknown', 'svg', 'edge', 'other'];
 /* 종류 이름 — 판정 목록 · 대시보드에서 쓰는 짧은 이름 */
-export const KIND_NAMES = { surface: '밝은 면', text: '연한 글자', gradient: '그라데이션', 'clip-text': '그림 글자', line: '테두리', shadow: '그림자', image: '그림', 'image-unknown': '그림(밝기 모름)', svg: 'SVG', other: '기타' };
+export const KIND_NAMES = { surface: '밝은 면', text: '연한 글자', gradient: '그라데이션', 'clip-text': '그림 글자', line: '테두리', shadow: '그림자', image: '그림', 'image-unknown': '그림(밝기 모름)', svg: 'SVG', edge: '시트 경계', other: '기타' };
 
 export function emptyRecords() {
   return { version: RECORDS_VERSION, inspections: [], verdicts: [], services: [], projects: [] };
