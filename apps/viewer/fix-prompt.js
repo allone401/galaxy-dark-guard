@@ -222,7 +222,19 @@ export function buildFixPrompt(r) {
   L.push('## 4. 확인');
   L.push(`- 비교 뷰어${r.viewer ? `(${r.viewer})` : ''}에서 '대응 후' · '비교'로 열어 위 요소가 위험 목록에서 빠지고 '지킨 요소'에 들어오는지 봐요.`);
   L.push('- 마무리 전에 삼성 리모트 테스트 랩에서 실기기(어둡게 보기 켬)로 한 번 봐요.');
-  L.push('- 끝나면 바꾼 파일과, 고치지 못하고 건너뛴 요소를 알려 주세요.');
+  L.push('');
+  /* 저장소에 올리기 — 붙여 넣기 한 번으로 PR 까지. 기본 브랜치는 합치면 바로 배포되는 저장소가 있어서 건드리지 않는다 */
+  const day = String(r.createdAt || new Date().toISOString()).slice(0, 10).replace(/-/g, '');
+  const branch = `gdg/galaxy-dark-${day}`;
+  const repoName = parseRepo(project.repo || '');
+  L.push('## 5. 저장소에 올리기');
+  L.push(`- **기본 브랜치(main 등)에 바로 커밋하지 말고** 새 브랜치 \`${branch}\` 를 만들어요(같은 이름이 있으면 뒤에 \`-2\` 처럼 붙여요).`);
+  L.push('- 이번 대응으로 바꾼 파일만 커밋해요 — 복사해 넣은 `gdg.js` · `gdg.css` 포함. 다른 작업 중인 변경이 섞여 있으면 빼고, 무엇을 뺐는지 알려 주세요.');
+  L.push(`- 커밋 메시지: \`fix(galaxy-dark): 삼성 인터넷 어둡게 보기 대응 — 화면 ${nScreens}개 · 요소 ${total}개\` (저장소에 커밋 메시지 규칙이 있으면 그걸 따라요)`);
+  L.push(`- 브랜치를 원격에 올리고 ${repoName ? `\`${repoName.owner}/${repoName.repo}\` 에 ` : ''}PR 을 열어요(\`gh pr create\` 가 있으면 그걸로). PR 템플릿 · 브랜치 이름 규칙 · CONTRIBUTING 이 있으면 그걸 먼저 따라요.`);
+  L.push('- PR 본문에는 고친 화면 · 요소, 고치지 못하고 건너뛴 요소와 이유, 확인 방법(비교 뷰어 · 실기기)을 적고, 맨 아래에 이 요청서의 기계용 리포트를 접어서 붙여요.');
+  L.push('- 푸시나 PR 이 권한 등으로 막히면 커밋까지만 하고, 막힌 이유와 직접 올리는 방법을 알려 주세요.');
+  L.push('- 끝나면 PR 주소(또는 브랜치 이름), 바꾼 파일, 건너뛴 요소를 알려 주세요.');
   L.push('');
   L.push('<details><summary>기계용 리포트 (Galaxy Dark Guard)</summary>');
   L.push('');

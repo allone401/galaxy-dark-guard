@@ -110,3 +110,13 @@ export function summaryLine(c) {
   if (c.last.hasFix) return `눌리는 요소 ${b} → ${a ?? '?'}`;
   return b ? `눌리는 요소 ${b} · 대응 코드 없음` : '눌리는 요소 없음';
 }
+
+/* 이미 검사한 주소가 이 저장소의 것 같은지 — 저장소 이름의 낱말이 주소의 호스트에 모두 들어 있으면
+   (예: Shop-Scan-WebApp → shop-scanning.vercel.app). 프로젝트 연결에서 미리 골라 둘지 정할 때만 쓴다 */
+const GENERIC_TOKENS = new Set(['web', 'app', 'webapp', 'site', 'front', 'frontend', 'client', 'repo', 'main', 'www', 'dev', 'prod', 'the']);
+export function looksLike(repo, url) {
+  const tokens = (String(repo).split('/')[1] || '').toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3 && !GENERIC_TOKENS.has(t));
+  let host = '';
+  try { host = new URL(url).host.toLowerCase(); } catch (e) { return false; }
+  return tokens.length > 0 && tokens.every((t) => host.includes(t));
+}

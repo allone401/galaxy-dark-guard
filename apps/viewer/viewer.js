@@ -2,7 +2,8 @@
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
 import { openRecords, newId, listRepos, findRepoLinks, findLocalRepos } from './records.js';
 import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf, cleanRepo, cleanFolder, findProject } from './records-core.js';
-import { groupServices, isFirstRun, ago, summaryLine, STATUS } from './services.js';
+import { groupServices, isFirstRun, ago, summaryLine, STATUS, looksLike } from './services.js';
+import { summarizeScan } from './scan-summary.js';
 
 const DEVICES = [
   { key: 'orig', mode: 'orig', title: '시안', sub: '', w: 390, h: 844, pad: 0 },
@@ -31,6 +32,8 @@ const state = {
   split: 50,              // 비교 손잡이 자리(%) — 왼쪽이 대응 전, 오른쪽이 대응 후
   risk: true, kept: true, syncScroll: true, syncClick: true,
   frames: {},             // key → { key, dev, mode, el, iframe, ready, hello, risks, protected, kept }
+  scan: null,             // 숨은 화면까지 검사한 결과 { url, before, after } — 다른 주소를 열거나 다시 불러오면 지운다
+  scope: 'screen',        // 오른쪽 숫자의 범위 — 'screen'(지금 화면) · 'all'(숨은 화면 포함)
   nodes: {}               // 기기 key → 틀 요소
 };
 /* 갤럭시 칸은 iframe 두 개 — 대응 켬(gfix)과 대응 끔(graw). 둘 다 늘 같은 흐름을 따라가고, 토글은 보이는 쪽만 바꾼다.
@@ -211,6 +214,8 @@ let loadSeq = 0;
 function load(url, via, source = 'open') {
   const seq = ++loadSeq;
   startInspection(url, via, source);
+  /* 숨은 화면 검사 결과는 그 주소 · 그때 화면 기준 — 다시 열면 지운다(라이브러리가 없어 프록시로 다시 여는 것만 같은 검사) */
+  if (source !== 'continue' || url !== state.url) { state.scan = null; state.scope = 'screen'; }
   state.url = url;
   state.via = via || null;
   const host = new URL(url).host;
@@ -310,7 +315,7 @@ window.addEventListener('message', (e) => {
       relay(f, d, state.syncClick);
       break;
     case 'gdg:fullscan':
-      if (f.key === 'gfix' && scanWait && d.id === scanWait.id) scanWait.done(d);
+      if (isGalaxy(f) && scanWait && d.id === scanWait.id) scanWait.got(f.key, d);
       break;
     case 'gdg:risks':
       if (!isGalaxy(f)) break;
@@ -391,6 +396,8 @@ function renderRisks() {
     ? `<p class="stats__note is-warn">아직 갤럭시 대응 코드가 없는 사이트예요. 대응 전 · 후가 같아요.</p>`
     : '';
   $('#summary').innerHTML = state.url ? scope + riskCell + keptCell + note : '';
+  const hasScan = Boolean(state.url && state.scan && state.scan.url === state.url);
+  if (hasScan && state.scope !== 'all') $('#summary .scope__tag').outerHTML = scopeSwitch(summarizeScan(state.scan.before, state.scan.after).screens, false);
 
   const empty = $('#risk-empty');
   empty.hidden = n > 0;
@@ -432,9 +439,68 @@ function renderRisks() {
   keptEmpty.hidden = diff.length > 0;
   keptEmpty.textContent = state.view === 'before' ? '대응 전에는 없어요' : fix && fix.ready ? '바뀐 요소가 없어요' : '여는 중…';
 
+  /* 숨은 화면 포함이면 숫자 · 목록만 바꾼다 — 기기 칸의 배지 · 지킨 표시는 지금 화면 그대로 */
+  if (hasScan && state.scope === 'all') renderScanScope();
+  finishRisks(diff);
+}
+function finishRisks(diff) {
   postKept(diff);
   renderJudge();
 }
+
+/* ── 숨은 화면 포함 — 숨은 화면까지 검사한 결과로 숫자 · 목록을 바꾼다(배지 · 기기 칸의 표시는 지금 화면 그대로) ── */
+function scopeSwitch(n, all) {
+  return `<span class="scope-switch" role="group" aria-label="숫자 범위">
+      <button type="button" data-scope="screen" aria-pressed="${!all}">지금 화면</button>
+      <button type="button" data-scope="all" aria-pressed="${all}">숨은 화면 포함 · ${n}</button>
+    </span>`;
+}
+function scanGroupsHtml(groups, solved) {
+  return groups.map((g) => `<li class="rgroup">
+      <p class="rgroup__head"><b>${esc(g.common ? '공통 요소' : g.heading || '이름 없는 화면')}</b><span>${g.common ? '여러 화면에 반복' : g.hidden ? '숨은 화면' : '지금 화면'} · ${g.items.length}</span></p>
+      <ol class="risks">${g.items.map((it) => {
+        const k = KIND[it.kind] || { t: it.kind, fix: '' };
+        return `<li><button type="button" class="risk${solved ? ' risk--kept' : ''}" data-path="${esc(it.path || '')}"><span class="risk__kind${solved ? ' is-kept' : /^image|svg/.test(it.kind) ? ' is-image' : ''}">${solved ? '대응으로 해결돼요' : k.t}</span><span class="risk__label">${esc(it.label || it.sel)}</span><span class="risk__fix">${solved ? `대응 전: ${k.t}` : k.fix}</span></button></li>`;
+      }).join('')}</ol>
+    </li>`).join('');
+}
+function renderScanScope() {
+  const s = summarizeScan(state.scan.before, state.scan.after);
+  const view = state.view;
+  const riskN = view === 'before' ? s.before : s.after;
+  const riskCell = view === 'compare'
+    ? `<div class="stat stat--risk${s.after ? '' : ' is-zero'}"><b>${s.before ?? '–'}<i>→</i>${s.after}</b><span>눌리는 요소 · 대응 전 → 후</span></div>`
+    : `<div class="stat stat--risk${riskN ? '' : ' is-zero'}"><b>${riskN ?? '–'}</b><span>${view === 'after' ? '대응 후에도 눌리는 요소' : '대응 전 · 눌리는 요소'}</span></div>`;
+  const keptCell = `<div class="stat stat--safe"><b>${view === 'before' ? '–' : s.fixed ?? '–'}</b><span>${view === 'before' ? '대응 코드가 꺼져 있어요' : '대응으로 해결되는 요소'}</span></div>`;
+  const where = `위험이 있던 화면 ${s.screens}개${s.hidden ? ` · 숨은 화면 ${s.hidden}` : ''}`;
+  const note = `<p class="stats__note">같은 요소가 여러 화면에 있으면 한 번만 셌어요.${s.clean ? ` 대응 후 깨끗해지는 화면 ${s.clean}개.` : ''} 숨은 화면은 열지 않고 페이지 안에 있는 그대로 봐서, 실제로 열었을 때와 다를 수 있어요.</p>`;
+  $('#summary').innerHTML = `<div class="scope">${scopeSwitch(s.screens, true)}<b class="scope__name">${esc(where)}</b></div>` + riskCell + keptCell + note;
+
+  const groups = view === 'before' ? s.beforeAll : s.remaining;
+  const count = $('#risk-count');
+  count.textContent = riskN ?? 0;
+  count.classList.toggle('hot', (riskN || 0) > 0);
+  $('#risks').innerHTML = scanGroupsHtml(groups, false);
+  $('#risk-empty').hidden = (riskN || 0) > 0;
+  $('#risk-empty').classList.toggle('is-ok', !riskN);
+  $('#risk-empty').textContent = '숨은 화면까지 눌리는 요소가 없어요';
+
+  const solved = view === 'before' ? [] : s.solved;
+  $('#kept-count').textContent = view === 'before' ? 0 : s.fixed || 0;
+  $('#kept').innerHTML = scanGroupsHtml(solved, true);
+  $('#kept-empty').hidden = solved.length > 0;
+  $('#kept-empty').textContent = view === 'before' ? '대응 전에는 없어요' : s.fixed === null ? '대응 전 칸 결과가 없어 비교하지 못했어요' : '대응으로 해결되는 요소가 없어요';
+
+  for (const id of ['#risks', '#kept']) $(id).querySelectorAll('[data-path]').forEach((b) => b.addEventListener('click', () => {
+    for (const f of Object.values(state.frames)) post(f, { type: 'gdg:focus', path: b.dataset.path });
+  }));
+}
+$('#summary').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-scope]');
+  if (!b) return;
+  state.scope = b.dataset.scope;
+  renderRisks();
+});
 
 /* ── 검사 기록 — 주소를 열 때마다 하나. 3칸이 다 열리고 갤럭시 두 칸의 시뮬레이터가 결과를 내면 성공 ──
    기록은 내 컴퓨터 서버로 켰으면 ~/.galaxy-dark-guard 파일에, 아니면 이 브라우저에 둔다(records.js) */
@@ -689,17 +755,21 @@ function dockToast(text) {
 /* 숨은 화면까지 한 번에 검사 — 대응 후 칸에 맡기고 결과를 화면별로 담는다(같은 요소가 여러 화면에 있으면 "공통 요소") */
 let scanWait = null;
 $('#scan-all').addEventListener('click', () => {
-  const fix = state.frames.gfix;
+  const fix = state.frames.gfix, raw = state.frames.graw;
   if (!fix || !fix.ready || scanWait) return;
   const btn = $('#scan-all');
   const id = Date.now();
   btn.disabled = true;
   btn.querySelector('span').textContent = '검사하는 중…';
-  const finish = (d) => {
+  /* 대응 후 칸(고칠 거리)과 대응 전 칸(비교용)을 같은 방식으로 훑는다 — 숨은 화면까지 전 → 후 숫자를 내려고 */
+  const need = ['gfix', ...(raw && raw.ready ? ['graw'] : [])];
+  const results = {};
+  const finish = () => {
     clearTimeout(scanWait.timer);
     scanWait = null;
     btn.disabled = false;
     btn.querySelector('span').textContent = '숨은 화면까지 검사';
+    const d = results.gfix;
     if (!d) { dockToast('검사가 끝나지 않았어요. 다시 불러온 뒤 해 보세요'); return; }
     /* 지금 보이는 화면은 손으로 담을 때와 같은 열쇠를 써서 겹치지 않게 한다 */
     const screens = groupCommon((d.screens || []).map((x) => ({ ...x, key: x.hidden ? 'scan:' + x.key : screenKey(x) })));
@@ -710,13 +780,21 @@ $('#scan-all').addEventListener('click', () => {
     saveBasket();
     renderBasket();
     const nScreens = screens.filter((x) => !x.common).length;
-    const common = screens.find((x) => x.common);
     const nItems = screens.reduce((a, x) => a + x.items.length, 0);
     if (insp) { insp.scan = { screens: nScreens, items: nItems }; if (insp.outcome !== 'pending') saveInspection(); }
-    dockToast(nItems ? `화면 ${nScreens}개${common ? ` · 공통 ${common.items.length}개` : ''}를 담았어요` : '고칠 게 없어요');
+    /* 오른쪽 숫자도 숨은 화면 포함으로 바꿔 보여 준다 */
+    state.scan = { url: state.url, before: results.graw ? results.graw.screens || [] : null, after: d.screens || [] };
+    state.scope = 'all';
+    renderRisks();
+    const sum = summarizeScan(state.scan.before, state.scan.after);
+    dockToast(sum.screens ? `숨은 화면 포함 ${sum.screens}개 화면을 검사했어요 — 오른쪽 숫자도 전체로 바꿨어요` : '숨은 화면까지 고칠 게 없어요');
   };
-  scanWait = { id, done: finish, timer: setTimeout(() => finish(null), 45000) };
-  post(fix, { type: 'gdg:fullscan', id });
+  scanWait = {
+    id,
+    got(key, d) { results[key] = d; if (need.every((k) => results[k])) finish(); },
+    timer: setTimeout(finish, 45000)
+  };
+  for (const k of need) post(state.frames[k], { type: 'gdg:fullscan', id });
 });
 $('#basket-clear').addEventListener('click', () => {
   basket.screens = [];
@@ -777,7 +855,7 @@ $('#open-fix').addEventListener('click', () => {
   $('#fx-name').value = basket.project.name;
   $('#fx-repo').value = basket.project.repo;
   $('#fx-note').value = basket.project.note;
-  $('#fix-msg').textContent = '';
+  $('#fix-msg').textContent = '프로젝트 폴더의 Claude Code 에 붙여 넣으면 고친 뒤 새 브랜치 → 커밋 → PR 까지 올려요';
   $('#fix-doc').open = false;   // 지시서는 접어 두고 시작한다
   repoStack.key = '__open__';   // 열 때마다 저장소를 다시 본다
   checkRepo();
@@ -1330,18 +1408,28 @@ function ghGuideHtml(code) {
       <button type="button" class="btn btn--outline btn--secondary btn--md" data-act="recheck">다 했어요 · 다시 확인</button>
     </div>`;
 }
-const SOURCE_NAME = { homepage: '저장소 홈페이지', deploy: '배포 기록', pages: 'GitHub Pages', file: '저장소 파일', manual: '직접 넣음' };
+const SOURCE_NAME = { homepage: '저장소 홈페이지', deploy: '배포 기록', pages: 'GitHub Pages', file: '저장소 파일', manual: '직접 넣음', history: '검사한 주소' };
+
 function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
-  const st = { stage: 'repo', repos: null, reposError: '', reposCode: '', loadingRepos: false, local: null, scanningLocal: false, showGuide: false, filter: '', repo: '', name: '', loading: false, result: null, linkCode: '', error: '', checked: new Set(), extra: [] };
+  const st = { history: [], stage: 'repo', repos: null, reposError: '', reposCode: '', loadingRepos: false, local: null, scanningLocal: false, showGuide: false, filter: '', repo: '', name: '', loading: false, result: null, linkCode: '', error: '', checked: new Set(), extra: [] };
   let seq = 0;
   const H = setup ? 'h1' : 'h2';
   const projectIn = (repo) => records && findProject(records.data, repo);
   const connected = (repo) => { const p = projectIn(repo); return p && !p.hidden; };
-  const registered = (url) => {
-    const host = serviceOf(url);
-    return Boolean(records && (records.data.services || []).some((x) => x.service === host && !x.hidden));
-  };
-  const allLinks = () => [...((st.result && st.result.links) || []), ...st.extra];
+  /* 이 프로젝트에 이미 묶인 주소 — 다시 고를 수 없게. 프로젝트 없이 등록된 주소는 이번에 묶을 수 있다 */
+  const svcOf = (url) => { const host = serviceOf(url); return records ? (records.data.services || []).find((x) => x.service === host && !x.hidden) : null; };
+  const registered = (url) => { const x = svcOf(url); return Boolean(x && x.project && x.project.toLowerCase() === st.repo.toLowerCase()); };
+  const elsewhere = (url) => { const x = svcOf(url); return x && x.project && x.project.toLowerCase() !== st.repo.toLowerCase() ? x.project : ''; };
+  const allLinks = () => [...((st.result && st.result.links) || []), ...st.history, ...st.extra];
+  /* 프로젝트에 아직 묶이지 않은 '검사한 주소' — 저장소에서 찾은 주소와 겹치면 빼고 */
+  function historyFor(repo, found) {
+    const hosts = new Set(found.map((l) => serviceOf(l.url)));
+    const loose = records ? (groupServices(records.data).find((g) => !g.project) || { cards: [] }).cards : [];
+    return loose.filter((c) => !hosts.has(c.service)).map((c) => ({
+      url: c.url, label: c.named ? c.name : '', folder: c.folder || '', source: 'history',
+      note: c.lastAt ? `검사 ${c.inspections}번 · ${ago(c.lastAt)} 비교` : '등록만 한 주소', pick: looksLike(repo, c.url)
+    }));
+  }
   const titleOf = (l) => l.folder || (!GENERIC_LABEL.test(l.label || '') ? l.label : '') || (l.source === 'deploy' && l.label ? `${l.label} 배포` : '') || shortUrl(l.url).split('/')[0];
 
   async function loadRepos() {
@@ -1392,7 +1480,7 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
     const repo = cleanRepo(raw);
     if (!repo) { st.error = '저장소 이름이 올바르지 않아요 — 예: my-org/my-app 또는 GitHub 주소'; render(); return; }
     const old = projectIn(repo);
-    Object.assign(st, { stage: 'links', repo, name: old && old.name ? old.name : '', loading: true, result: null, linkCode: '', error: '', checked: new Set(), extra: [] });
+    Object.assign(st, { stage: 'links', repo, name: old && old.name ? old.name : '', loading: true, result: null, linkCode: '', error: '', checked: new Set(), extra: [], history: [] });
     render();
     const my = ++seq;
     const r = await findRepoLinks(repo, hasLocal(repo));
@@ -1401,19 +1489,20 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
     if (r.ok) {
       st.result = r;
       st.repo = r.repo || repo;
-      r.links.forEach((l, i) => { if (l.pick && !registered(l.url)) st.checked.add(i); });
     } else {
       st.result = { links: [], stack: null, folders: [] };
       st.linkCode = r.code || '';
       /* gh 가 없거나 로그인 전이면 빈 목록 안내가 대신 말한다 */
       st.error = NEEDS_GH.has(st.linkCode) ? '' : (r.error || '저장소를 읽지 못했어요') + ' — 주소는 아래에 직접 넣을 수 있어요';
     }
+    st.history = historyFor(st.repo, st.result.links);
+    allLinks().forEach((l, i) => { if (l.pick && !registered(l.url) && !elsewhere(l.url)) st.checked.add(i); });
     render();
   }
   function addExtra(raw) {
     const r = serviceUrl(raw);
     if (r.error) { st.error = r.error; render(); return false; }
-    const n = (st.result ? st.result.links.length : 0) + st.extra.length;
+    const n = allLinks().length;
     st.extra.push({ url: r.url, label: '', folder: '', source: 'manual', note: '' });
     st.checked.add(n);
     st.error = '';
@@ -1496,16 +1585,19 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
     const rows = links.map((l, i) => {
       const done = registered(l.url);
       const src = l.source === 'deploy' ? `배포 기록 · ${l.label}` : l.source === 'file' ? (l.note || '저장소 파일').split(' · ')[0] : SOURCE_NAME[l.source] || '';
+      const other = !done && elsewhere(l.url);
       return `<li><label class="link-item${done ? ' is-done' : ''}">
           <input type="checkbox" data-i="${i}" ${st.checked.has(i) || done ? 'checked' : ''} ${done ? 'disabled' : ''}>
           <span class="link-item__main"><b>${esc(titleOf(l))}</b>${titleOf(l) !== shortUrl(l.url) ? `<span class="link-item__url">${esc(shortUrl(l.url))}</span>` : ''}${l.note && l.source !== 'file' ? `<span class="link-item__note">${esc(l.note)}</span>` : ''}</span>
-          <span class="link-item__tags">${done ? '<em>등록됨</em>' : ''}${l.folder ? `<span>${esc(l.folder)}/</span>` : ''}<span class="link-item__src" title="${esc(l.note || '')}">${esc(src)}</span></span>
+          <span class="link-item__tags">${done ? '<em>등록됨</em>' : ''}${other ? `<span title="체크하면 이 프로젝트로 옮겨요">${esc(repoShort(other))}에 묶임</span>` : ''}${l.folder ? `<span>${esc(l.folder)}/</span>` : ''}<span class="link-item__src" title="${esc(l.note || '')}">${esc(src)}</span></span>
         </label></li>`;
     }).join('');
+    const foundNone = st.result && !st.result.links.length && st.history.length
+      ? '<p class="connect__note">저장소에서는 배포 주소를 찾지 못했어요. 대신 <b>이미 검사한 주소</b>를 이 프로젝트에 묶을 수 있어요.</p>' : '';
     const empty = links.length ? ''
       : NEEDS_GH.has(st.linkCode) ? `<p class="connect__empty">이 컴퓨터가 GitHub 에 연결되지 않아 저장소를 읽지 못했어요. 주소를 아래에 직접 넣어 주세요 — 저장소 이름은 그대로 연결돼요.${st.linkCode === 'no-gh' ? ' GitHub CLI 를 설치하면 다음부터 주소를 찾아 와요.' : ' gh auth login 으로 로그인하면 다음부터 주소를 찾아 와요.'}</p>`
       : '<p class="connect__empty">이 저장소에서는 배포 주소를 찾지 못했어요. 주소를 아래에 직접 넣어 주세요 — 개발 중인 화면(localhost)도 돼요.</p>';
-    return (rows ? `<ul class="link-list">${rows}</ul>` : '') + empty;
+    return foundNone + (rows ? `<ul class="link-list">${rows}</ul>` : '') + empty;
   }
   function render() {
     const kicker = setup ? `<p class="setup__kicker">${st.stage === 'repo' ? '2 / 3 · 프로젝트 저장소' : '3 / 3 · 검사할 주소'}</p>` : '';
@@ -1542,6 +1634,7 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
         <${H} class="setup__title connect__title" tabindex="-1">검사할 주소를 고르세요</${H}>
         <p class="setup__lead">${st.loading || (st.result && st.result.links.length)
           ? `<b>${esc(st.repo)}</b>에서 찾은 주소예요. 갤럭시 폰에서 여는 화면을 골라 주세요.`
+          : st.history.length ? `<b>${esc(st.repo)}</b>에 묶을 주소를 골라 주세요. 갤럭시 폰에서 여는 화면이면 돼요.`
           : `<b>${esc(st.repo)}</b>에 묶을 주소를 넣어 주세요. 갤럭시 폰에서 여는 화면이면 돼요.`}</p>
         ${st.result && st.result.source === 'local' ? `<p class="connect__note">GitHub 에 연결하지 않아 <b>내 컴퓨터에 받아 둔 폴더</b>의 파일(README · hosts.json · 워크플로 등)에서 찾았어요. 그 폴더에 지금 열려 있는 브랜치 기준이에요. GitHub 에 연결하면 기본 브랜치 · 배포 기록 · 홈페이지 칸으로 찾아요.</p>` : ''}
         <div class="connect__proj">
@@ -1736,7 +1829,9 @@ function renderHome() {
     const name = p ? (p.name || repoShort(p.repo)) : '저장소 연결 안 된 주소';
     const meta = p
       ? `<a href="https://github.com/${esc(p.repo)}" target="_blank" rel="noopener">${esc(p.repo)}</a>${p.stackName ? ` · ${esc(p.stackName)}` : ''} · 주소 ${g.cards.length}개`
-      : '카드의 연필 단추로 프로젝트를 정하면 수정 요청이 그 저장소로 가요';
+      : (records && (records.data.projects || []).some((x) => !x.hidden)
+        ? '카드의 연필 단추로 프로젝트를 정하면 수정 요청이 그 저장소로 가요'
+        : '위의 프로젝트 연결로 저장소를 이으면, 이 주소도 그 자리에서 같이 묶을 수 있어요');
     const cards = g.cards.map((c) => cardHtml(c, k++, now)).join('');
     return `<section class="pgroup${p ? '' : ' is-loose'}" aria-label="${esc(name)}">
         <header class="pgroup__head">

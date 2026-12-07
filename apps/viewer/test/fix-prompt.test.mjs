@@ -121,3 +121,14 @@ test('지시서에 스택과 근거가 들어간다', () => {
   assert.match(md, /- 스택: Next\.js \(React\) — 사이트에서 자동으로 알아냄 · 근거: Next\.js 흔적\. 프로젝트를 보고 다르면 실제에 맞춰 주세요/);
   assert.equal(parseFixReport(md).project.stackSource, 'site');
 });
+
+test('저장소에 올리기 — 기본 브랜치에 바로 커밋하지 않고 새 브랜치 → 커밋 → PR, 막히면 커밋까지', () => {
+  const t = buildFixPrompt(report);
+  const step = t.slice(t.indexOf('## 5. 저장소에 올리기'), t.indexOf('<details>'));
+  assert.ok(step.startsWith('## 5. 저장소에 올리기'));
+  assert.match(step, /기본 브랜치\(main 등\)에 바로 커밋하지 말고/);
+  assert.match(step, /`gdg\/galaxy-dark-20261130`/);
+  assert.match(step, /`my-org\/example` 에 PR 을 열어요/);
+  assert.match(step, /커밋까지만 하고/);
+  assert.ok(t.indexOf('## 4. 확인') < t.indexOf('## 5. 저장소에 올리기'));
+});

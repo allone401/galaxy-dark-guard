@@ -14,11 +14,28 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HOST = process.env.HOST || '127.0.0.1';
 const LOOPBACK = ['127.0.0.1', 'localhost', '::1'].includes(HOST);
 const OPEN = process.argv.includes('--open');
+/* 보기용 — 팀원이 처음 켰을 때를 내 컴퓨터에서 확인한다. 내 기록은 건드리지 않는다
+   --try-new   : 빈 기록(임시 폴더)으로 켠다 → 처음 설정(소개 → 저장소 → 주소)이 뜬다
+   --try-no-gh : GitHub CLI 가 없는 컴퓨터처럼 켠다 → 터미널 · 웹의 연결 안내가 뜬다(실제로 설치 · 로그인하지 않는다) */
+const TRY_NO_GH = process.argv.includes('--try-no-gh');
+if (process.argv.includes('--try-new')) {
+  const { mkdtemp } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  process.env.GDG_HOME = await mkdtemp(join(tmpdir(), 'gdg-try-'));
+  process.env.PORT ??= TRY_NO_GH ? '5302' : '5301';
+  console.log('[보기용] 처음 쓰는 사람처럼 빈 기록으로 켜요 — 내 기록은 그대로예요.');
+}
+if (TRY_NO_GH) {
+  process.env.GDG_GH = join(dirname(fileURLToPath(import.meta.url)), '..', '.no-gh-for-preview');
+  console.log('[보기용] GitHub CLI 가 없는 컴퓨터처럼 켜요 — 설치 · 로그인은 실제로 하지 않아요.');
+}
+if (process.argv.includes('--try-new') || TRY_NO_GH) console.log();
+
 /* 실행 파일로 켤 때(--setup) — 웹 화면을 띄우기 전에 터미널에서 GitHub 연결을 확인하고 도와준다. 사람이 보는 창일 때만 */
 if (process.argv.includes('--setup') && process.stdin.isTTY && LOOPBACK) {
   const { runGhSetup } = await import('./gh-setup.mjs');
   const { recordsDir } = await import('./records-store.mjs');
-  await runGhSetup({ prefsDir: recordsDir() }).catch(() => {});
+  await runGhSetup({ prefsDir: recordsDir(), simulate: TRY_NO_GH }).catch(() => {});
 }
 /* 내 컴퓨터에서만 열릴 때만 localhost · 사내 주소(개발 중인 화면)를 프록시로 열어 준다.
    다른 컴퓨터에서도 열리게 띄우면, 남이 이 서버를 거쳐 내부망을 들여다보지 못하게 막는다 */

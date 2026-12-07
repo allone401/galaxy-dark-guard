@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { emptyRecords, upsertProject, upsertService, upsertInspection, cleanRepo, cleanFolder, normalizeRecords, sanitizeForTeam, exportRecords } from '../records-core.js';
-import { groupServices, isFirstRun } from '../services.js';
+import { groupServices, isFirstRun, looksLike } from '../services.js';
 import { extractUrls, pagesAlias, isVercelDeployUrl, hostsFrom, mergeLinks, createRepoFinder } from '../../../scripts/repo-links.mjs';
 
 const NOW = Date.parse('2026-12-06T12:00:00Z');
@@ -127,4 +127,12 @@ test('주소 찾기 — gh 로 저장소 정보 · 배포 기록 · 파일을 �
   assert.equal((await f.links('../x')).ok, false);
   const bad = createRepoFinder({ run: async () => ({ code: -1, stdout: '', stderr: 'ENOENT' }) });
   assert.match((await bad.repos()).error, /gh/);
+});
+
+test('검사한 주소가 저장소의 것 같은지 — 저장소 이름 낱말이 주소에 다 있으면(흔한 낱말은 빼고)', () => {
+  assert.equal(looksLike('org/Shop-Scan-WebApp', 'https://shop-scanning.vercel.app/'), true);
+  assert.equal(looksLike('org/VisitorApp', 'https://visitorappkorea.com/'), true);
+  assert.equal(looksLike('org/Shop-Console', 'https://shop-scanning.vercel.app/'), false);
+  assert.equal(looksLike('org/web-app', 'https://web-app.example.com/'), false);   // 흔한 낱말뿐이면 고르지 않는다
+  assert.equal(looksLike('org/x', '아님'), false);
 });

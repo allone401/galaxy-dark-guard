@@ -14,6 +14,7 @@ const GH_PAGE = 'https://cli.github.com';
 
 /* gh 가 있는 곳 — PATH 의 gh, 아니면 흔히 깔리는 곳(더블클릭으로 연 창 · 방금 설치해서 PATH 가 아직 안 바뀐 창) */
 export function ghCandidates(platform = process.platform, env = process.env) {
+  if (env.GDG_GH) return [env.GDG_GH];   // 정해 둔 gh 만 — 보기용(--try-no-gh)에서는 없는 경로라 '설치 안 됨'이 된다
   if (platform === 'win32') {
     return ['gh', join(env.ProgramFiles || 'C:\\Program Files', 'GitHub CLI', 'gh.exe'), join(env.LOCALAPPDATA || '', 'Programs', 'GitHub CLI', 'gh.exe')];
   }
@@ -95,8 +96,14 @@ async function writePrefs(dir, prefs) {
 export async function runGhSetup({
   input = process.stdin, output = process.stdout, platform = process.platform, prefsDir,
   status = () => ghStatus({ candidates: ghCandidates(platform) }),
-  quiet = runQuiet, interactive = runInteractive, open = (u) => openUrl(u, platform), wait = waitForInstall, everyMs
+  quiet = runQuiet, interactive = runInteractive, open = (u) => openUrl(u, platform), wait = waitForInstall, everyMs, simulate = false
 } = {}) {
+  /* 보기용 — 묻는 것까지만 보여 주고, 설치 · 로그인 · 페이지 열기는 하지 않는다 */
+  if (simulate) {
+    interactive = async (bin, args) => { output.write(`  (보기용이라 실행하지 않아요: ${[bin, ...args].join(' ')})\n`); return 0; };
+    open = (u) => output.write(`  (보기용이라 열지 않아요: ${u})\n`);
+    wait = async () => null;
+  }
   const say = (s = '') => output.write(s + '\n');
   const ask = asker(input, output);
   say('GitHub 연결을 확인해요…');

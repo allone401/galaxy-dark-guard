@@ -76,3 +76,19 @@ test('상태 읽기 — 설치 · 로그인 여부와 계정 이름', async () =
   assert.equal((await ghStatus({ candidates: ['gh'], run: run({ code: 1, stdout: '', stderr: 'You are not logged into any GitHub hosts.' }) })).state, 'logged-out');
   assert.equal((await ghStatus({ candidates: ['gh'], run: async () => ({ code: -1, stdout: '', stderr: 'ENOENT' }) })).state, 'missing');
 });
+
+test('보기용(simulate) — 묻기까지만 하고 설치 · 로그인 · 페이지 열기는 하지 않는다, GDG_GH 로 정한 gh 만 본다', async () => {
+  const { ghCandidates } = await import('../../../scripts/gh-setup.mjs');
+  assert.deepEqual(ghCandidates('darwin', { GDG_GH: '/no/gh' }), ['/no/gh']);
+  const t = term(['y']);
+  let ran = 0, opened = 0;
+  const r = await runGhSetup({
+    ...t, platform: 'darwin', simulate: true,
+    status: states({ state: 'missing' }),
+    quiet: async (bin) => ({ code: bin === 'brew' ? 0 : 1, stdout: '', stderr: '' }),
+    interactive: async () => { ran++; return 0; }, open: () => { opened++; }
+  });
+  assert.equal(ran + opened, 0);
+  assert.match(t.text(), /보기용이라 실행하지 않아요: brew install gh/);
+  assert.equal(r.state, 'missing');
+});
