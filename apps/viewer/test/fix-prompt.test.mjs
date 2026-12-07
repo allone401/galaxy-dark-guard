@@ -158,3 +158,15 @@ test('시트 경계 — 같은 색 캔버스 면 먼저, 스크롤 판은 감싸
   assert.match(t, /html\.is-samsung\.is-fdark \.consent__panel \{ --ring-c: rgba\(255, 255, 255, 0\.14\); \}/);
   assert.ok(t.indexOf('--face') < t.indexOf('gdg-ring'), '캔버스 면이 먼저');
 });
+
+test('시트 경계가 여러 화면에 흩어져 있으면 2단계 맨 위에 한 줄로 모은다', () => {
+  const edge = (sel) => ({ kind: 'edge', sel, text: '', orig: '#141417', path: 'body/9' });
+  const md = buildFixPrompt({ ...report, screens: [
+    { key: 'common', common: true, heading: '공통 요소', items: [edge('div.consent__panel'), edge('div.dialog')] },
+    { heading: '계정관리', href: 'https://example.com/#account', items: [edge('div.acnick__panel')] },
+    { heading: '여는 버튼: 이용약관 · 개인정보처리방침', href: 'https://example.com/', items: [edge('div.docsheet__panel'), edge('div.dialog')] }
+  ] });
+  assert.match(md, /> 어두운 시트 · 창 4곳이 같은 문제예요 — `div\.consent__panel` · `div\.dialog` · `div\.acnick__panel` · `div\.docsheet__panel`/);
+  assert.match(md, /### 화면 2 — 여는 버튼: 이용약관 · 개인정보처리방침/);
+  assert.doesNotMatch(buildFixPrompt({ ...report, screens: [{ heading: 'a', items: [edge('div.dialog')] }] }), /곳이 같은 문제예요/);   // 하나면 모으지 않는다
+});

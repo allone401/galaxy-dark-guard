@@ -1349,3 +1349,11 @@ body.is-home > .appbar { position: sticky; top: 0; z-index: 5; }
 .rgroup__head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--font-weight-semibold); }
 .rgroup__head span { flex: none; font-size: var(--font-caption1-size); color: var(--fg-neutral-muted); }
 .rgroup > .risks { padding: 0; }
+/* 숨은 화면 포함 목록 — 종류별로 보기(예: 시트 경계만 모아 보기) */
+.rfilter { display: flex; flex-wrap: wrap; gap: var(--space-6); margin: 0 0 var(--space-12); }
+.rfilter[hidden] { display: none; }
+.rfilter button { height: 28px; padding: 0 10px; border: 1px solid var(--line-neutral-subtle); border-radius: var(--radius-full); background: transparent; color: var(--fg-neutral-subtle); font: inherit; font-size: var(--font-caption1-size); font-weight: var(--font-weight-semibold); white-space: nowrap; cursor: pointer; }
+.rfilter button i { margin-left: 4px; font-style: normal; color: var(--fg-neutral-muted); }
+.rfilter button:hover:not([aria-pressed="true"]) { color: var(--fg-neutral-default); }
+.rfilter button[aria-pressed="true"] { border-color: transparent; background: var(--bg-neutral-inverted); color: var(--fg-neutral-inverted); }
+.rfilter button[aria-pressed="true"] i { color: inherit; opacity: 0.72; }

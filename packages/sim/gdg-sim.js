@@ -577,6 +577,36 @@
       }
       return root;
     }
+    /* 제목을 열 때 채우는 시트 · 창(약관 상세 등)은 숨은 채로는 이름이 없다 — 여는 버튼 글자로 이름을 붙인다.
+       여는 버튼 찾기: aria-controls · href="#id" · data-(bs-)target 이 이 상자를 가리키거나,
+       상자의 data-이름(-root) 속성과 같은 이름의 data- 속성을 단 버튼(data-docsheet-root ↔ data-docsheet="terms") */
+    function openerNames(root) {
+      var sels = [];
+      var boxes = [root].concat(Array.prototype.slice.call(root.querySelectorAll('[role="dialog"], dialog, [aria-modal="true"]')));
+      boxes.forEach(function (b) {
+        if (b.id) {
+          var v = b.id.replace(/["\\]/g, '\\$&');
+          sels.push('[aria-controls~="' + v + '"]', 'a[href="#' + v + '"]', '[data-target="#' + v + '"]', '[data-bs-target="#' + v + '"]');
+        }
+        for (var i = 0; i < b.attributes.length; i++) {
+          var m = /^data-([a-z][a-z0-9]*(?:-[a-z0-9]+)*?)(?:-(?:root|el|wrap|container|modal|sheet|dialog|panel|popup|layer))?$/.exec(b.attributes[i].name);
+          if (m && !/^(gdg|step|screen|page|i18n|test|testid|state|open|hidden|visible)$/.test(m[1])) sels.push('[data-' + m[1] + ']');
+        }
+      });
+      if (!sels.length) return [];
+      var found;
+      try { found = doc.querySelectorAll(sels.join(',')); } catch (e) { return []; }
+      var names = [];
+      for (var j = 0; j < found.length && names.length < 3; j++) {
+        var o = found[j];
+        if (root.contains(o)) continue;
+        var btn = o.closest('button, a, [role="button"]');
+        if (!btn) continue;
+        var t = textOf(btn) || btn.getAttribute('aria-label') || '';
+        if (t && t.length <= 24 && names.indexOf(t) < 0) names.push(t);
+      }
+      return names;
+    }
     function screenName(root) {
       var key = root.getAttribute('data-step') || root.getAttribute('data-screen') || root.getAttribute('data-page') || root.id || '';
       var heading = '';
@@ -593,7 +623,14 @@
         }
         if (best) heading = textOf(best);
       }
-      if (!heading) heading = root.getAttribute('aria-label') || '';
+      if (!heading) {
+        var box = root.matches('[aria-label]') ? root : root.querySelector('[role="dialog"][aria-label], dialog[aria-label], [aria-modal="true"][aria-label]');
+        heading = box ? box.getAttribute('aria-label') : '';
+      }
+      if (!heading) {
+        var openers = openerNames(root);
+        if (openers.length) heading = '여는 버튼: ' + openers.join(' · ');
+      }
       var where = root.localName + (root.id ? '#' + root.id : '') + (clsOf(root).length ? '.' + clsOf(root).join('.') : '');
       ['data-step', 'data-screen', 'data-page'].forEach(function (k) { if (root.hasAttribute(k)) where += '[' + k + '="' + root.getAttribute(k) + '"]'; });
       return { key: key || where, heading: heading || key || where, where: where };

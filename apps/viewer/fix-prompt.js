@@ -203,6 +203,16 @@ export function buildFixPrompt(r) {
   }
   L.push('');
   L.push('## 2. 요소 고치기');
+  /* 시트 · 창 경계는 화면마다 흩어져 나와도 고치는 방식이 같다 — 한 곳에 모아 빠뜨리지 않게 */
+  const sheets = [];
+  screens.forEach((s) => s.items.forEach((it) => {
+    const name = it.sel || it.label;
+    if (it.kind === 'edge' && name && !sheets.includes(name)) sheets.push(name);
+  }));
+  if (sheets.length > 1) {
+    L.push('');
+    L.push(`> 어두운 시트 · 창 ${sheets.length}곳이 같은 문제예요 — ${sheets.map(code).join(' · ')}. 아래 화면마다 흩어져 있어도 같은 방식으로 한 번에 고쳐요.`);
+  }
   let n = 0;
   screens.forEach((s) => {
     L.push('');

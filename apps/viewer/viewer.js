@@ -35,7 +35,8 @@ const state = {
   frames: {},             // key → { key, dev, mode, el, iframe, ready, hello, risks, protected, kept }
   scan: null,             // 숨은 화면까지 검사한 결과 { url, before, after } — 다른 주소를 열거나 다시 불러오면 지운다
   scope: 'screen',        // 오른쪽 숫자의 범위 — 'screen'(지금 화면) · 'all'(숨은 화면 포함)
-  nodes: {}               // 기기 key → 틀 요소
+  scanKind: '',           // 숨은 화면 포함 목록을 한 종류만 볼 때(예: 'edge' — 시트 경계만). '' 이면 전부
+  nodes: {}              // 기기 key → 틀 요소
 };
 /* 갤럭시 칸은 iframe 두 개 — 대응 켬(gfix)과 대응 끔(graw). 둘 다 늘 같은 흐름을 따라가고, 토글은 보이는 쪽만 바꾼다.
    그래서 흐름 중간에 대응을 켜고 꺼도 처음으로 돌아가지 않고 같은 화면에서 전후를 비교한다. */
@@ -216,7 +217,7 @@ function load(url, via, source = 'open') {
   const seq = ++loadSeq;
   startInspection(url, via, source);
   /* 숨은 화면 검사 결과는 그 주소 · 그때 화면 기준 — 다시 열면 지운다(라이브러리가 없어 프록시로 다시 여는 것만 같은 검사) */
-  if (source !== 'continue' || url !== state.url) { state.scan = null; state.scope = 'screen'; }
+  if (source !== 'continue' || url !== state.url) { state.scan = null; state.scope = 'screen'; state.scanKind = ''; }
   state.url = url;
   state.via = via || null;
   const host = new URL(url).host;
@@ -435,6 +436,7 @@ function renderRisks() {
     badge.classList.toggle('is-ok', !n && !!ready);
   }
 
+  $('#risk-filter').hidden = true;   // 종류별로 보기는 숨은 화면 포함 목록에서만(아래 renderScanScope)
   $('#risks').innerHTML = list.map((r, i) => {
     const k = KIND[r.kind] || { t: r.kind, fix: '' };
     return `<li><button type="button" class="risk" data-i="${i}"><span class="risk__kind${/^image|svg/.test(r.kind) ? ' is-image' : ''}">${k.t}</span><span class="risk__label">${esc(r.label)}</span><span class="risk__fix">${k.fix}</span></button></li>`;
@@ -498,7 +500,25 @@ function renderScanScope() {
   const count = $('#risk-count');
   count.textContent = riskN ?? 0;
   count.classList.toggle('hot', (riskN || 0) > 0);
-  $('#risks').innerHTML = scanGroupsHtml(groups, false);
+  /* 종류별로 보기 — 같은 방식으로 고치는 것(시트 경계 등)을 화면을 넘나들지 않고 한 번에 */
+  /* 위 숫자와 같게 센다 — 같은 요소(선택자 · 종류 · 원래 값)는 한 번 */
+  const kinds = new Map(), counted = new Set();
+  for (const g of groups) for (const it of g.items) {
+    const key = `${it.sel}|${it.kind}|${it.orig}`;
+    if (counted.has(key)) continue;
+    counted.add(key);
+    kinds.set(it.kind, (kinds.get(it.kind) || 0) + 1);
+  }
+  if (state.scanKind && !kinds.has(state.scanKind)) state.scanKind = '';
+  const filter = $('#risk-filter');
+  filter.hidden = kinds.size < 2;
+  const chip = (k, name, n) => `<button type="button" data-kind="${esc(k)}" aria-pressed="${state.scanKind === k}">${esc(name)}<i>${n}</i></button>`;
+  filter.innerHTML = filter.hidden ? '' : chip('', '전체', [...kinds.values()].reduce((a, n) => a + n, 0)) +
+    [...kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => chip(k, KIND_NAMES[k] || k, n)).join('');
+  const shown = state.scanKind
+    ? groups.map((g) => ({ ...g, items: g.items.filter((it) => it.kind === state.scanKind) })).filter((g) => g.items.length)
+    : groups;
+  $('#risks').innerHTML = scanGroupsHtml(shown, false);
   $('#risk-empty').hidden = (riskN || 0) > 0;
   $('#risk-empty').classList.toggle('is-ok', !riskN);
   $('#risk-empty').textContent = '숨은 화면까지 눌리는 요소가 없어요';
@@ -517,6 +537,12 @@ $('#summary').addEventListener('click', (e) => {
   const b = e.target.closest('[data-scope]');
   if (!b) return;
   state.scope = b.dataset.scope;
+  renderRisks();
+});
+$('#risk-filter').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-kind]');
+  if (!b) return;
+  state.scanKind = b.dataset.kind;
   renderRisks();
 });
 
@@ -829,6 +855,7 @@ $('#scan-all').addEventListener('click', () => {
     /* 오른쪽 숫자도 숨은 화면 포함으로 바꿔 보여 준다 */
     state.scan = { url: state.url, before: results.graw ? results.graw.screens || [] : null, after: d.screens || [] };
     state.scope = 'all';
+    state.scanKind = '';
     renderRisks();
     const sum = summarizeScan(state.scan.before, state.scan.after);
     dockToast(sum.screens ? `숨은 화면 포함 ${sum.screens}개 화면을 검사했어요 — 오른쪽 숫자도 전체로 바꿨어요` : '숨은 화면까지 고칠 게 없어요');
