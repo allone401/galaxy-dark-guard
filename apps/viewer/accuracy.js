@@ -35,15 +35,22 @@ export function summarize(data, { now = Date.now(), weeks = 8 } = {}) {
 
   const all = tally();
   const kinds = new Map();
+  const devices = new Map();
   for (const v of verdicts) {
     all[v.verdict]++;
     if (!kinds.has(v.kind)) kinds.set(v.kind, tally());
     kinds.get(v.kind)[v.verdict]++;
+    const d = v.device || '';
+    if (!devices.has(d)) devices.set(d, tally());
+    devices.get(d)[v.verdict]++;
   }
   const accuracy = rates(all);
   accuracy.reliable = accuracy.judged >= RELIABLE_VERDICTS;
   const byKind = [...kinds].map(([kind, t]) => ({ kind, ...rates(t) }))
     .sort((a, b) => b.miss - a.miss || b.judged - a.judged);
+  /* 기기별 — 보정 기기(S26 FE) 밖의 기기에서 얼마나 어긋나는지. 기기를 안 적은 판정은 '기기 미기록'(device: '') */
+  const byDevice = [...devices].map(([device, t]) => ({ device, ...rates(t) }))
+    .sort((a, b) => (a.device ? 0 : 1) - (b.device ? 0 : 1) || b.judged - a.judged);
 
   /* 대응 코드가 있는 사이트(실기기 = 대응 후 상태)에서 실기기에 눌린 요소 — 런타임이 못 지킨 것 */
   const afterVerdicts = verdicts.filter((v) => v.state === 'after');
@@ -92,7 +99,7 @@ export function summarize(data, { now = Date.now(), weeks = 8 } = {}) {
     if (s.last && s.last.outcome === 'ok' && s.last.hasFix && s.last.after > 0) todo.push({ type: 'remaining', service: s.service, text: `대응 후에도 눌리는 요소 ${s.last.after}개`, url: s.last.url });
   }
 
-  return { totals, failReasons, accuracy, byKind, afterFix, byService, weekly, recentMisses, todo };
+  return { totals, failReasons, accuracy, byKind, byDevice, afterFix, byService, weekly, recentMisses, todo };
 }
 
 /* 표시용 — 비율을 "12%" 로, 없으면 "–" */

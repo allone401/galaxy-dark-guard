@@ -71,6 +71,13 @@ function kindTableHTML(byKind) {
     byKind.map((k) => `<tr><td>${KIND_NAMES[k.kind] || k.kind}</td><td>${k.hit}</td><td>${k.false}</td><td>${k.miss}</td>` +
       `<td><span class="ratio${k.missRate > 0.2 ? ' is-warn' : ''}"><i style="width:${(k.missRate || 0) * 100}%"></i></span>${pct(k.missRate)}</td><td>${pct(k.precision)}</td></tr>`).join('') + '</tbody>';
 }
+/* 기기별 — 갤럭시 칸은 한 기기(보정 기기)에 맞춘 근사라, 다른 기기에서 '틀림'이 몰리면 그 기기 보정이 필요하다는 뜻 */
+function deviceTableHTML(byDevice) {
+  if (!byDevice.some((d) => d.device)) return '<tbody><tr><td class="empty-cell">\'실기기 확인\'에서 확인한 기기를 적고 판정하면 기기별로 나눠 보여요</td></tr></tbody>';
+  return `<thead><tr><th>확인한 기기</th><th>맞음</th><th>틀림</th><th>놓침</th><th>맞힌 비율</th><th>놓친 비율</th></tr></thead><tbody>` +
+    byDevice.map((d) => `<tr><td>${d.device ? esc(d.device) : '<span class="muted">기기 미기록</span>'}</td><td>${d.hit}</td><td>${d.false}</td><td>${d.miss}</td>` +
+      `<td>${pct(d.precision)}</td><td>${pct(d.missRate)}</td></tr>`).join('') + '</tbody>';
+}
 /* who — 서비스마다 검사한 팀원(팀 모아 보기에서만) */
 function serviceTableHTML(byService, who) {
   if (!byService.length) return '<tbody><tr><td class="empty-cell">검사하면 보여요</td></tr></tbody>';
@@ -115,6 +122,7 @@ function renderHome(sum) {
   $('#metrics-note').textContent = reliabilityNote(sum);
   $('#chart').innerHTML = chartHTML(sum.weekly);
   $('#by-kind').innerHTML = kindTableHTML(sum.byKind);
+  $('#by-device').innerHTML = deviceTableHTML(sum.byDevice);
   $('#by-service').innerHTML = serviceTableHTML(sum.byService);
   $('#misses-block').hidden = !sum.recentMisses.length;
   $('#misses').innerHTML = missesHTML(sum.recentMisses);
@@ -212,6 +220,7 @@ function renderTeam() {
   $('#team-note').textContent = reliabilityNote(sum);
   $('#team-chart').innerHTML = chartHTML(sum.weekly);
   $('#team-kind').innerHTML = kindTableHTML(sum.byKind);
+  $('#team-device').innerHTML = deviceTableHTML(sum.byDevice);
   $('#team-service').innerHTML = serviceTableHTML(sum.byService, whoByService(members));
   $('#team-misses-block').hidden = !sum.recentMisses.length;
   $('#team-misses').innerHTML = missesHTML(sum.recentMisses);

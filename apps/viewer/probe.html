@@ -41,12 +41,13 @@
     dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-6) var(--space-12); margin: var(--space-24) 0 0; font-size: var(--font-label2-size); color: var(--fg-neutral-subtle); }
     dt { font-weight: var(--font-weight-semibold); color: var(--fg-neutral-default); }
     dd { margin: 0; word-break: break-all; }
+    .probe-note { margin: var(--space-20) 0 0; font-size: var(--font-caption1-size); color: var(--fg-neutral-muted); }
   </style>
 </head>
 <body>
   <main>
     <h1>어둡게 보기 검사</h1>
-    <p>평소에는 두 칸이 똑같아요. 갤럭시 삼성 인터넷에서 <b>어둡게 보기</b>를 켜고 열면 왼쪽만 어두워지고 검사값이 255보다 낮게 나와요 (실기기 179).</p>
+    <p>평소에는 두 칸이 똑같아요. 갤럭시 삼성 인터넷에서 <b>어둡게 보기</b>를 켜고 열면 왼쪽만 어두워지고 검사값이 255보다 낮게 나와요 (보정 기기 Galaxy S26 FE 는 179).</p>
     <div class="pair">
       <div class="cell"><div class="sw css"></div>CSS로 칠한 #FEE500</div>
       <div class="cell"><canvas class="sw" id="cv"></canvas>캔버스에 그린 #FEE500</div>
@@ -57,6 +58,7 @@
       <dt>prefers-color-scheme</dt><dd id="pcs">-</dd>
       <dt>브라우저</dt><dd id="ua">-</dd>
     </dl>
+    <p class="probe-note">다른 기종(폴드 · 플립 등)이면 이 화면을 스크린샷으로 남겨 주세요. 기종마다 검사값이 다르면 그 기기의 보정값을 따로 둘 때 써요.</p>
   </main>
   <script>
     const cv = document.getElementById('cv');

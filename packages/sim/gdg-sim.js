@@ -654,6 +654,22 @@
       }
       return true;
     }
+    /* 위험 목록용 — 지금 화면에서 안 보이는 요소(다음 단계에 나올 버튼 · 투명하게 둔 그림)를 '보이는 요소'로 세지 않는다.
+       다만 움직이는 중인 것(날아 들어오는 그림 · 깜빡이는 빛)은 잠깐 투명해도 곧 보이므로 보이는 것으로 둔다 */
+    function hiddenNow(el) {
+      if (el.localName !== 'svg' && el.closest && el.closest('svg')) el = el.closest('svg');
+      var moving = function (e) { return !!(e.getAnimations && e.getAnimations().some(function (a) { return a.playState === 'running'; })); };
+      var anyMoving = false;
+      for (var e = el; e && e !== html; e = e.parentElement) {
+        var cs = getComputedStyle(e);
+        if (cs.display === 'none') return true;
+        var m = moving(e);
+        anyMoving = anyMoving || m;
+        if (parseFloat(cs.opacity) < 0.05 && !m) return true;   // 투명도는 위로 곱해진다
+      }
+      /* visibility 는 물려받고 자식이 되살릴 수 있어 요소 자신의 값만 본다 — 위에서 나타나는 움직임이 돌고 있으면 곧 보인다 */
+      return getComputedStyle(el).visibility === 'hidden' && !anyMoving;
+    }
     function drawKept() {
       if (!keptLayer) {
         keptLayer = doc.createElement('div');
@@ -730,7 +746,7 @@
           if (!el.isConnected) { risky.delete(el); return; }
           var r = el.getBoundingClientRect();
           var inf = riskInfo.get(el) || {};
-          items.push({ kind: el.getAttribute('data-gdg-risk'), label: label(el), sel: selectorOf(el), text: textOf(el), orig: inf.orig || '', path: pathOf(el), rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }, visible: r.width > 0 && r.height > 0 });
+          items.push({ kind: el.getAttribute('data-gdg-risk'), label: label(el), sel: selectorOf(el), text: textOf(el), orig: inf.orig || '', path: pathOf(el), rect: { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }, visible: r.width > 0 && r.height > 0 && !hiddenNow(el) });
         });
         items.sort(function (a, b) { return a.rect.y - b.rect.y; });
         return items;

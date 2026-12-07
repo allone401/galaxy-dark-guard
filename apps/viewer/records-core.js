@@ -70,9 +70,16 @@ export function cleanInspection(x) {
   };
 }
 
-/* 판정 열쇠 — 같은 서비스 · 같은 화면 · 같은 요소 · 같은 상태는 판정이 하나다(다시 누르면 바뀐다) */
+/* 판정 열쇠 — 같은 서비스 · 같은 화면 · 같은 요소 · 같은 상태는 판정이 하나다(다시 누르면 바뀐다).
+   확인한 기기를 적었으면 기기마다 따로 — 같은 요소가 S26 FE 에선 눌리고 폴드에선 괜찮을 수 있다(기기를 안 적은 옛 판정의 열쇠는 그대로) */
 export function verdictKey(v) {
-  return [v.service, v.screenKey, v.state, v.sel, v.kind, v.path].map((s) => String(s || '')).join('|').slice(0, 600);
+  const key = [v.service, v.screenKey, v.state, v.sel, v.kind, v.path].map((s) => String(s || '')).join('|');
+  return (v.device ? key + '|@' + v.device : key).slice(0, 600);
+}
+
+/* 확인한 기기 이름 — 한 줄, 60자까지 */
+export function cleanDevice(s) {
+  return String(s || '').replace(/[\u0000-\u001f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
 }
 
 export function cleanVerdict(x) {
@@ -92,8 +99,10 @@ export function cleanVerdict(x) {
     sel,
     path: str(x.path, 200),
     label: str(x.label, 120),
+    device: cleanDevice(x.device),
     verdict: x.verdict === null ? null : oneOf(x.verdict, VERDICTS, null)
   };
+  if (!v.device) delete v.device;
   v.key = verdictKey(v);
   return v;
 }

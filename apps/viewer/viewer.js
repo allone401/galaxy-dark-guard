@@ -1,7 +1,7 @@
 /* Galaxy Dark Guard 비교 뷰어 — 시안 · 아이폰 · 갤럭시(어둡게 보기 시뮬레이션) 3칸 */
 import { buildFixPrompt, groupCommon, sourceLabel, parseRepo, stackFromPackage, STACKS } from './fix-prompt.js';
 import { openRecords, newId, listRepos, findRepoLinks, findLocalRepos, toolInfo } from './records.js';
-import { cleanVerdict, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf, cleanRepo, cleanFolder, findProject } from './records-core.js';
+import { cleanVerdict, cleanDevice, KIND_NAMES, isDemoUrl, cleanUrl, serviceOf, cleanRepo, cleanFolder, findProject } from './records-core.js';
 import { groupServices, isFirstRun, ago, summaryLine, STATUS, looksLike } from './services.js';
 import { summarizeScan } from './scan-summary.js';
 
@@ -595,10 +595,23 @@ function judgeContext() {
   const sc = f.screen || (fix && fix.screen) || {};
   return { f, after: f === fix, service: new URL(state.url).host, screen: sc.heading || '', screenKey: screenKey(sc) };
 }
+/* 확인한 기기 — 이 브라우저에 기억한다. 판정마다 같이 남겨 기기별로 정확도를 나눠 본다 */
+let judgeDevice = '';
+try { judgeDevice = cleanDevice(localStorage.getItem('gdg-device') || ''); } catch (e) { /* 못 읽으면 비워 둔다 */ }
+{
+  const input = $('#judge-device');
+  input.value = judgeDevice;
+  input.addEventListener('change', () => {
+    judgeDevice = cleanDevice(input.value);
+    input.value = judgeDevice;
+    try { localStorage.setItem('gdg-device', judgeDevice); } catch (e) { /* 이번 화면에서만 */ }
+    renderJudge();
+  });
+}
 function verdictFor(ctx, it, kind) {
   return cleanVerdict({
     service: ctx.service, screen: ctx.screen, screenKey: ctx.screenKey, state: ctx.after ? 'after' : 'before',
-    kind: kind || it.kind, sel: it.sel, path: it.path, label: it.label, inspectionId: insp ? insp.id : '', verdict: null
+    kind: kind || it.kind, sel: it.sel, path: it.path, label: it.label, device: judgeDevice, inspectionId: insp ? insp.id : '', verdict: null
   });
 }
 const savedVerdict = (v) => (records && v ? records.data.verdicts.find((x) => x.key === v.key) : null);
@@ -606,6 +619,19 @@ async function setVerdict(v, verdict) {
   if (!records || !v) return;
   await records.putVerdict({ ...v, verdict, at: new Date().toISOString() });
   renderJudge();
+}
+/* 대조 목록은 화면마다 '본 적 있는 요소'를 모아 둔다 — 같은 화면에서 상태만 바뀌면(밀어 올려 다음 단계 · 움직임 ·
+   다시 불러오기 · 숨은 화면 검사) 지금 안 보이는 요소도 목록에서 빠지지 않고, '지금 안 보여요'로 남아 판정할 수 있다.
+   주소 · 화면 · 비교 상태가 바뀌면 새로 모은다 */
+let judgeSeen = { key: '', items: new Map() };
+const judgeItemKey = (it) => `${it.path}|${it.sel}|${it.kind}`;
+function judgeItems(ctx, st) {
+  const key = `${state.url}|${ctx.screenKey}|${st}`;
+  if (judgeSeen.key !== key) judgeSeen = { key, items: new Map() };
+  const now = (ctx.f.risks || []).filter((r) => r.visible !== false);
+  const here = new Set(now.map(judgeItemKey));
+  for (const it of now) judgeSeen.items.set(judgeItemKey(it), it);
+  return [...judgeSeen.items.entries()].map(([k, it]) => ({ ...it, gone: !here.has(k) }));
 }
 function renderJudge() {
   const list = $('#judge-list');
@@ -626,16 +652,16 @@ function renderJudge() {
     return;
   }
   $('#judge-state').textContent = ctx.after ? '대응 코드가 있는 사이트라 대응 후 칸과 비교해요' : '대응 코드가 없는 사이트라 대응 전 칸과 비교해요';
-  const items = (ctx.f.risks || []).filter((r) => r.visible !== false);
-  const rows = items.map((it) => ({ it, v: verdictFor(ctx, it) }));
   const st = ctx.after ? 'after' : 'before';
-  const misses = records ? records.data.verdicts.filter((x) => x.verdict === 'miss' && x.service === ctx.service && x.screenKey === ctx.screenKey && x.state === st) : [];
+  const items = judgeItems(ctx, st);
+  const rows = items.map((it) => ({ it, v: verdictFor(ctx, it) }));
+  const misses = records ? records.data.verdicts.filter((x) => x.verdict === 'miss' && x.service === ctx.service && x.screenKey === ctx.screenKey && x.state === st && (x.device || '') === judgeDevice) : [];
   const judged = rows.filter((r) => { const s = savedVerdict(r.v); return s && s.verdict !== 'miss'; }).length;
   $('#judge-count').textContent = items.length || misses.length ? `${judged}/${items.length}${misses.length ? ` · 놓침 ${misses.length}` : ''}` : '';
   list.innerHTML = rows.map(({ it, v }, i) => {
     const s = savedVerdict(v);
     const cur = s ? s.verdict : null;
-    return `<li class="judge__row"><button type="button" class="judge__label" data-focus="${i}"><span class="judge__kind">${KIND_NAMES[it.kind] || it.kind}</span><span class="judge__name">${esc(it.label)}</span></button>` +
+    return `<li class="judge__row${it.gone ? ' is-gone' : ''}"><button type="button" class="judge__label" data-focus="${i}"${it.gone ? ' title="화면 상태가 바뀌어(다음 단계 · 움직임) 지금은 안 보여요. 실기기에서 본 대로 판정하면 돼요"' : ''}><span class="judge__kind">${KIND_NAMES[it.kind] || it.kind}${it.gone ? ' · 지금 안 보여요' : ''}</span><span class="judge__name">${esc(it.label)}</span></button>` +
       `<span class="judge__btns"><button type="button" class="judge__btn${cur === 'hit' ? ' is-hit' : ''}" data-i="${i}" data-v="hit" aria-pressed="${cur === 'hit'}">눌림</button>` +
       `<button type="button" class="judge__btn${cur === 'false' ? ' is-false' : ''}" data-i="${i}" data-v="false" aria-pressed="${cur === 'false'}">괜찮음</button></span></li>`;
   }).join('') + misses.map((m, j) => `<li class="judge__row is-miss"><span class="judge__label"><span class="judge__kind">놓침 · ${KIND_NAMES[m.kind] || '기타'}</span><span class="judge__name">${esc(m.label)}</span></span>` +
@@ -1622,7 +1648,7 @@ function connectPanel(root, { setup = false, onBack, onDone, onManual }) {
   }
   function render() {
     const kicker = setup ? `<p class="setup__kicker">${st.stage === 'repo' ? '2 / 3 · 프로젝트 저장소' : '3 / 3 · 검사할 주소'}</p>` : '';
-    const steps = setup ? `<p class="steps" aria-hidden="true"><i></i><i${st.stage === 'repo' ? ' class="is-on"' : ''}></i><i${st.stage === 'links' ? ' class="is-on"' : ''}></i></p>` : '';
+    const steps = setup ? `<p class="step-dots" aria-hidden="true"><i></i><i${st.stage === 'repo' ? ' class="is-on"' : ''}></i><i${st.stage === 'links' ? ' class="is-on"' : ''}></i></p>` : '';
     if (st.stage === 'repo') {
       root.innerHTML = `${kicker}
         <${H} class="setup__title connect__title" tabindex="-1">어떤 프로젝트를 검사할까요?</${H}>
