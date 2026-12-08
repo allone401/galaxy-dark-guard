@@ -9,7 +9,7 @@ const L = (c) => sim.lightness(c);
 
 test('보정값이 calibration.json 과 같다', () => {
   const json = JSON.parse(fs.readFileSync(path.join(__dirname, '../calibration.json'), 'utf8'));
-  for (const k of ['surface', 'text', 'line', 'shadow', 'image', 'clipText', 'invertDarkText', 'risk', 'version']) {
+  for (const k of ['surface', 'text', 'line', 'shadow', 'image', 'svgCanvas', 'clipText', 'invertDarkText', 'risk', 'version']) {
     assert.deepEqual(sim.CAL[k], json[k], k);
   }
 });

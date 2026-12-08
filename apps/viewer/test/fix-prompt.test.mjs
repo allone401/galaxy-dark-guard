@@ -170,3 +170,24 @@ test('시트 경계가 여러 화면에 흩어져 있으면 2단계 맨 위에 �
   assert.match(md, /### 화면 2 — 여는 버튼: 이용약관 · 개인정보처리방침/);
   assert.doesNotMatch(buildFixPrompt({ ...report, screens: [{ heading: 'a', items: [edge('div.dialog')] }] }), /곳이 같은 문제예요/);   // 하나면 모으지 않는다
 });
+
+test('SVG 그림 · SVG 를 옮긴 캔버스는 logo 대신 icon(마스크) · 래스터 사본 · █ 글자로 안내한다', () => {
+  const svg = fixFor({ kind: 'image', sel: 'img.mark', orig: 'https://x/assets/account.svg' });
+  assert.match(svg, /캔버스로 옮겨 그려도 눌려요/);
+  assert.match(svg, /data-gdg="icon"/);
+  assert.match(svg, /PNG · WebP 사본/);
+  const png = fixFor({ kind: 'image', sel: 'img.logo', orig: 'https://x/assets/logo.webp' });
+  assert.match(png, /data-gdg="logo"/);
+  assert.doesNotMatch(png, /옮겨 그려도 눌려요/);
+  const cv = fixFor({ kind: 'canvas-svg', sel: 'canvas.rail', orig: 'https://x/assets/rail/icon.svg' });
+  assert.match(cv, /색으로 칠한 것/);
+  assert.match(cv, /html\.is-samsung\.is-fdark canvas\.rail::before \{ content: "\\2588"/);
+  const md = buildFixPrompt(report);
+  assert.match(md, /SVG 그림을 캔버스에 옮겨 그린 것은 같이 눌려요/);
+});
+
+test('어두운 그라데이션 — 어둡게 보기 켬에서만 █ 글자 + 그라데이션 마스크로', () => {
+  const t = fixFor({ kind: 'dark-gradient', sel: '.kiosk__neck', orig: 'linear-gradient(90deg, rgb(10, 15, 30), rgb(43, 56, 88))' });
+  assert.match(t, /html\.is-samsung\.is-fdark \.kiosk__neck \{ background: none; \}/);
+  assert.match(t, /mask-composite: intersect/);
+});

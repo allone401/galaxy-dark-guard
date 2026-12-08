@@ -17,9 +17,11 @@ const KIND = {
   'clip-text': { t: '그림 글자가 지워져요', fix: '<code>.is-samsung</code>에서 <code>background: none; color: 단색</code>' },
   line: { t: '테두리 색이 바뀌어요', fix: '<code>.gdg-ring</code> + <code>--ring-c</code> — 글자(█)로 칠한 1px 고리' },
   shadow: { t: '그림자가 회청색이 돼요', fix: '어두운 막이면 <code>data-gdg="dim"</code> + <code>[data-gdg-hole]</code>' },
-  image: { t: '밝은 그림이 눌려요', fix: '<code>data-gdg="logo"</code> — 같은 그림을 그린 캔버스로 바꿔 끼워요' },
+  image: { t: '밝은 그림이 눌려요', fix: 'PNG · WebP 면 <code>data-gdg="logo"</code>(캔버스로 바꿔 끼워요). SVG 는 캔버스로 옮겨도 눌려요 — 한 색이면 <code>data-gdg="icon"</code>(마스크), 여러 색이면 PNG · WebP 사본으로' },
   'image-unknown': { t: '그림 밝기를 읽지 못했어요', fix: '밝은 그림이면 눌려요. 밝다면 <code>data-gdg="logo"</code>' },
-  svg: { t: 'SVG 칠이 눌려요', fix: '<code>&lt;img&gt;</code>로 빼서 <code>data-gdg="logo"</code>, 또는 마스크 사본(2단계 자동 수정)' },
+  svg: { t: 'SVG 칠이 눌려요', fix: '한 색이면 <code>&lt;img&gt;</code>로 빼서 <code>data-gdg="icon"</code>(마스크), 여러 색이면 PNG · WebP 사본 + <code>data-gdg="logo"</code>. 그라데이션 SVG 는 단색 + 투명도 마스크 사본' },
+  'canvas-svg': { t: 'SVG 를 옮긴 캔버스도 눌려요', fix: '캔버스는 색으로 칠한 것만 그대로예요(흰 → 179). 한 색 모양은 <code>data-gdg="icon"</code>(마스크), 옅은 바탕은 흰색 · 연한 색 반투명 █ 글자, 여러 색 그림은 PNG · WebP 로 옮겨 그려요' },
+  'dark-gradient': { t: '어두운 그라데이션 그림이 바탕에 묻혀요', fix: '어두운 CSS 칠도 더 검게 눌려요(폴드). 흰색 반투명 █ 글자에 그라데이션 마스크를 걸거나, 캔버스에 같은 그라데이션을 그려요' },
   edge: { t: '시트 · 창이 뒤 막과 구분되지 않아요', fix: '어두운 판 바탕도 더 검게 눌려요. 같은 색 캔버스 면 <code>data-gdg="face"</code> + <code>--face: 판 색</code>(스크롤되는 판이면 감싸는 요소에), 약하면 <code>.gdg-ring</code> 고리' }
 };
 const READY_WAIT = 3500;

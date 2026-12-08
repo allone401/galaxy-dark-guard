@@ -147,9 +147,17 @@
     new MutationObserver(function () { paint(false); }).observe(el, { attributes: true, attributeFilter: ['class', 'style', 'data-gdg-face'] });
   }
 
+  /* logo 는 래스터 그림(PNG · WebP)용이다. SVG 는 캔버스에 옮겨 그려도 어둡게 보기가 같이 누른다(흰 → 179 — 위 probe 가 재는 바로 그 현상,
+     폴드 실기기 12-08). 그래도 그리긴 하되 콘솔에 알린다 — 한 색이면 icon(마스크), 여러 색이면 PNG · WebP 사본으로 */
+  function warnSvgLogo(img) {
+    var u = img.currentSrc || img.src || '';
+    if (!/^data:image\/svg\+xml/i.test(u) && !/\.svg(?:[?#]|$)/i.test(u)) return;
+    if (window.console && console.warn) console.warn('[gdg] SVG 는 캔버스로 옮겨도 어둡게 보기에서 눌려요 — 한 색이면 data-gdg="icon", 여러 색이면 PNG · WebP 사본에 data-gdg="logo" 를 쓰세요:', u.slice(0, 120));
+  }
   function logo(img) {
     if (img.tagName !== 'IMG' || img.dataset.gdgDone) return;
     img.dataset.gdgDone = '1';
+    warnSvgLogo(img);
     var draw = function () {
       var cv = doc.createElement('canvas');
       cv.className = img.className + ' gdg-logo';   // 자리 · 크기 · 애니메이션은 같은 클래스가 맡는다

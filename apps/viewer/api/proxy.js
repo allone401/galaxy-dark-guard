@@ -5,9 +5,16 @@
  *  - 뷰어 iframe 안에서만 열린다(Sec-Fetch-Dest: iframe). 주소창으로 직접 열면 거절한다.
  *  - 응답에 CSP sandbox 를 걸어 가져온 페이지는 고유 출처가 없다 — 뷰어 쿠키 · 저장소 · 화면에 손댈 수 없다.
  *  - 내부망 · 루프백 · 링크 로컬 주소는 거절한다(SSRF). 개발 중에만 GDG_ALLOW_LOCAL=1 로 localhost 를 연다.
+ *
+ * 로컬 주소(localhost · 내부망) — 가져온 페이지는 출처가 없어서(null) 글꼴 · fetch · 모듈 스크립트가 CORS 로 받는다.
+ * 배포 주소(Cloudflare · Vercel 등)는 Access-Control-Allow-Origin: * 를 붙여 주지만 보통의 로컬 서버는 안 붙여서 화면이 깨졌다
+ * (12-08 팀 후기). 그래서 로컬 주소는 하위 자원을 이 컴퓨터(127.0.0.1)의 통과 서버로 받는다 — 같은 경로로 그대로 넘기고
+ * CORS 헤더만 붙인다. 화면 주소 · 링크 이동은 원래 주소 그대로다(data-base).
  */
 import { lookup } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 /* 시뮬레이터는 페이지 안에 직접 넣는다 — 샌드박스(고유 출처 없음) 문서가 다른 주소의 스크립트를 받다 막히는 일을 없앤다.
@@ -46,14 +53,57 @@ export function isPrivateAddress(ip) {
   if (mapped) return v4Private(mapped[1]);
   return s === '::' || s === '::1' || s.startsWith('fc') || s.startsWith('fd') || s.startsWith('fe8') || s.startsWith('fe9') || s.startsWith('fea') || s.startsWith('feb');
 }
+/* 주소가 이 컴퓨터 · 내부망이면 true(GDG_ALLOW_LOCAL=1 일 때만 열린다), 바깥 주소면 false */
 async function checkHost(url) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('http · https 주소만 열 수 있어요');
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  const local = host === 'localhost' || host.endsWith('.localhost');
-  if (local && process.env.GDG_ALLOW_LOCAL === '1') return;
-  if (local) throw new Error('내부 주소는 열 수 없어요');
+  const allow = process.env.GDG_ALLOW_LOCAL === '1';
+  if (host === 'localhost' || host.endsWith('.localhost')) {
+    if (allow) return true;
+    throw new Error('내부 주소는 열 수 없어요');
+  }
   const addrs = net.isIP(host) ? [{ address: host }] : await lookup(host, { all: true });
-  if (addrs.some((a) => isPrivateAddress(a.address)) && process.env.GDG_ALLOW_LOCAL !== '1') throw new Error('내부 주소는 열 수 없어요');
+  if (!addrs.some((a) => isPrivateAddress(a.address))) return false;
+  if (allow) return true;
+  throw new Error('내부 주소는 열 수 없어요');
+}
+
+/* 로컬 주소용 통과 서버 — 출처마다 하나, 127.0.0.1 의 빈 포트에서. 요청을 같은 경로로 원래 서버에 넘기고 CORS 헤더를 붙인다.
+   뷰어를 이 컴퓨터에서 켰을 때(GDG_ALLOW_LOCAL=1)만 쓴다. 웹소켓(개발 서버 새로 고침)은 넘기지 않는다 */
+const passes = new Map();   // 원래 출처 → Promise<통과 서버 출처>
+export function localPass(origin) {
+  if (passes.has(origin)) return passes.get(origin);
+  const target = new URL(origin);
+  const p = new Promise((resolve, reject) => {
+    let self = '';
+    const srv = http.createServer((req, res) => {
+      const cors = {
+        'access-control-allow-origin': '*',
+        'access-control-allow-methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
+        'access-control-allow-headers': req.headers['access-control-request-headers'] || '*',
+        'access-control-expose-headers': '*'
+      };
+      if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
+      const headers = { ...req.headers, host: target.host };
+      delete headers.origin;
+      delete headers.referer;
+      const lib = target.protocol === 'https:' ? https : http;
+      const up = lib.request(new URL(req.url, origin), { method: req.method, headers, rejectUnauthorized: false }, (r) => {
+        const h = { ...r.headers, ...cors };
+        delete h['access-control-allow-credentials'];
+        if (h.location && h.location.startsWith(origin)) h.location = self + h.location.slice(origin.length);
+        res.writeHead(r.statusCode || 502, h);
+        r.pipe(res);
+      });
+      up.on('error', () => { if (!res.headersSent) res.writeHead(502, cors); res.end(); });
+      req.pipe(up);
+    });
+    srv.on('error', (e) => { passes.delete(origin); reject(e); });
+    srv.listen(0, '127.0.0.1', () => { self = `http://127.0.0.1:${srv.address().port}`; resolve(self); });
+    srv.unref();
+  });
+  passes.set(origin, p);
+  return p;
 }
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
@@ -83,16 +133,18 @@ function shim(ua) {
   }
 }
 
-export function inject(html, { base, mode, viewer, sim }) {
+/* pass — 로컬 주소면 { from: 원래 출처, to: 통과 서버 출처 }. 하위 자원 주소(<base>)만 통과 서버로 바꾼다 */
+export function inject(html, { base, mode, viewer, sim, pass }) {
   let baseHref = base;
   const own = /<base\b[^>]*\bhref\s*=\s*["']?([^"'\s>]+)[^>]*>/i.exec(html);
   if (own) {
     try { baseHref = new URL(own[1], base).href; } catch (e) { /* 원래 주소 */ }
     html = html.replace(own[0], '');
   }
+  const fetchBase = pass && (baseHref === pass.from || baseHref.startsWith(pass.from + '/')) ? pass.to + baseHref.slice(pass.from.length) : baseHref;
   html = html.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>/gi, '');
   const tags =
-    `<base href="${esc(baseHref)}">` +
+    `<base href="${esc(fetchBase)}">` +
     `<script>(${shim.toString()})(${JSON.stringify(UA[mode])});</script>` +
     `<script data-mode="${esc(mode)}" data-proxy="/api/proxy" data-base="${esc(baseHref)}" data-viewer-origin="${esc(viewer)}">${sim}</script>`;
   const head = /<head\b[^>]*>/i.exec(html);
@@ -166,10 +218,10 @@ export default async function handler(req, res) {
   const proto = (req.headers['x-forwarded-proto'] || (req.socket && req.socket.encrypted ? 'https' : 'http')).split(',')[0].trim();
   const viewer = `${proto}://${req.headers['x-forwarded-host'] || req.headers.host}`;
 
-  let resp;
+  let resp, local = false;
   try {
     for (let i = 0; ; i++) {
-      await checkHost(target);
+      local = await checkHost(target);
       resp = await fetch(target, {
         redirect: 'manual',
         signal: AbortSignal.timeout(10000),
@@ -211,5 +263,9 @@ export default async function handler(req, res) {
   res.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms allow-popups allow-modals');
   res.setHeader('referrer-policy', 'no-referrer');
   res.setHeader('x-content-type-options', 'nosniff');
-  res.end(inject(html, { base: target.href, mode, viewer, sim: await loadSim() }));
+  let pass = null;
+  if (local) {
+    try { pass = { from: target.origin, to: await localPass(target.origin) }; } catch (e) { pass = null; /* 못 열면 원래 주소로 받는다 */ }
+  }
+  res.end(inject(html, { base: target.href, mode, viewer, sim: await loadSim(), pass }));
 }

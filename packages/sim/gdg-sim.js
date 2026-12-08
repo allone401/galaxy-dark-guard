@@ -4,7 +4,8 @@
  * (실기기에서 두 번 실패한 기록) 실기기 기록으로 보정한 규칙을 직접 칠한다. 최종 확인은 실기기에서 한다.
  *
  *   눌림   CSS 배경색 · 그라데이션 · 테두리 · 그림자 · SVG 칠 · <img> · 연한 회색 글자 · 그림을 클립한 글자
- *   그대로 <canvas> · 흰 글자 · 흰색+투명도 글자 · 마스크
+ *   그대로 <canvas> 에 색으로 칠한 것 · 래스터 그림(PNG · WebP)을 옮긴 캔버스 · 흰 글자 · 흰색+투명도 글자 · 마스크
+ *   (SVG 를 옮겨 그린 캔버스는 눌린다 — 흰 → 179, 어둡게 보기 감지와 같은 원리)
  *
  * 같은 파일이 비교 뷰어와의 다리(bridge)도 맡는다 — 스크롤 · 클릭 동기화, 위험 요소 목록 보내기.
  * 모드(data-mode 또는 ?gdg=): orig · ios (다리만) / sim · sim-nofix (다리 + 시뮬레이션)
@@ -25,6 +26,7 @@
     line: { darkBelow: 0.36, darkTo: 0.56 },
     shadow: { darkBelow: 0.36, darkTo: 0.56 },
     image: { brightness: 0.702 },
+    svgCanvas: { brightness: 0.702 },
     clipText: 'erase',
     invertDarkText: false,
     risk: { minArea: 400, minDelta: 0.08 }
@@ -249,6 +251,55 @@
     return bright / opaque >= 0.12 ? 'bright' : 'dark';
   }
 
+  /* ═══════════ 캔버스에 옮겨 그린 SVG ═══════════
+     어둡게 보기는 SVG 그림을 캔버스에 옮겨 그려도 누른다(흰 → 179 — 어둡게 보기 감지가 쓰는 바로 그 현상.
+     폴드 12-08: 계정관리 마름모 · 레일 알약 바탕을 캔버스로 옮겼는데도 옅은 바탕이 사라졌다).
+     캔버스에 색으로 칠한 것(fillRect · 글자)과 래스터 그림(WebP 로고 — 10-28)을 옮긴 캔버스는 그대로다.
+     그래서 drawImage 를 감싸 SVG 를 그릴 때만 같은 비율로 어둡게 그리고, 그 캔버스를 기억해 위험으로 센다.
+     페이지 스크립트보다 먼저 돌아야 잡힌다 — 프록시로 연 칸은 head 맨 앞에서 돈다 */
+  var svgDrawn = new WeakMap();     // 캔버스 → 처음 옮겨 그린 SVG 주소
+  var svgBitmaps = new WeakMap();   // createImageBitmap(SVG) → 주소
+  var onSvgDraw = null;             // 엔진이 돌고 있으면 그 캔버스를 다시 잰다
+  function svgUrl(u) { return !!u && (/^data:image\/svg\+xml/i.test(u) || /\.svg(?:[?#]|$)/i.test(u)); }
+  function svgSourceOf(src) {
+    if (!src || typeof src !== 'object') return null;
+    if (svgDrawn.has(src)) return svgDrawn.get(src);
+    if (svgBitmaps.has(src)) return svgBitmaps.get(src);
+    var u = '';
+    if (typeof HTMLImageElement !== 'undefined' && src instanceof HTMLImageElement) u = src.currentSrc || src.src || '';
+    else if (typeof SVGImageElement !== 'undefined' && src instanceof SVGImageElement) u = (src.href && src.href.baseVal) || src.getAttribute('href') || '';
+    return svgUrl(u) ? u : null;
+  }
+  var canvasHooked = false;
+  function hookCanvas(brightness) {
+    var C = typeof window !== 'undefined' && window.CanvasRenderingContext2D;
+    if (!C || canvasHooked) return;
+    canvasHooked = true;
+    var draw = C.prototype.drawImage;
+    C.prototype.drawImage = function (img) {
+      var src = svgSourceOf(img);
+      if (src == null) return draw.apply(this, arguments);
+      var cv = this.canvas;
+      var fresh = !!cv && !svgDrawn.has(cv);
+      if (fresh) svgDrawn.set(cv, src);
+      var darkened = svgDrawn.has(img);   // 이미 어둡게 그린 캔버스를 다시 옮기면 한 번 더 누르지 않는다
+      var f = this.filter;
+      if (!darkened) this.filter = (f && f !== 'none' ? f + ' ' : '') + 'brightness(' + brightness + ')';
+      try { return draw.apply(this, arguments); } finally {
+        if (!darkened) this.filter = f;
+        if (fresh && onSvgDraw) onSvgDraw(cv);
+      }
+    };
+    if (window.createImageBitmap) {
+      var cib = window.createImageBitmap;
+      window.createImageBitmap = function (img) {
+        var src = svgSourceOf(img);
+        var p = cib.apply(this, arguments);
+        return src == null ? p : p.then(function (bm) { svgBitmaps.set(bm, src); return bm; });
+      };
+    }
+  }
+
   function createEngine(cal, imgProxy) {
     var doc = document, html = doc.documentElement;
     var imgCache = {};   // 주소 → 'bright' | 'dark' | 'unknown' | [기다리는 요소들]
@@ -352,7 +403,7 @@
     function isProtected(el) {
       var box = null;
       for (var c = el.firstElementChild; c; c = c.nextElementSibling) {
-        if (c.localName !== 'canvas') continue;
+        if (c.localName !== 'canvas' || svgDrawn.has(c)) continue;   // SVG 를 옮긴 캔버스는 같이 눌려 지켜 주지 못한다
         if (/\bgdg-face\b/.test(c.className)) return true;
         if (getComputedStyle(c).position !== 'absolute') continue;
         if (!box) box = el.getBoundingClientRect();
@@ -406,9 +457,42 @@
       risky.add(el);
     }
 
+    /* 캔버스 — 색으로 칠한 캔버스는 그대로라 위험이 아니다. SVG 를 옮겨 그린 캔버스만 센다(위 hookCanvas 가 그릴 때 이미 어둡게 그렸다) */
+    function measureCanvas(el, plan) {
+      var src = svgDrawn.get(el);
+      if (src == null) return;
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' && !plan.full) return;
+      var r = el.getBoundingClientRect(), a = r.width * r.height;
+      if (!a && plan.full) a = Infinity;   // 숨은 화면 — 크기를 모르면 넘긴다
+      if (a < cal.risk.minArea) return;
+      plan.writes.push([el, {}, [], 'canvas-svg', { orig: /^data:/.test(src) ? src.slice(0, 40) + '…' : src }]);
+    }
+
+    /* 어두운 그라데이션 그림(체험 기기 기둥처럼 글자 없는 장식) — 어둡게 보기는 어두운 CSS 칠도 더 검게 눌러(폴드는 거의 검정)
+       바탕에 묻힌다(폴드 12-08). 밝은 색이 하나도 없어 위의 '그라데이션'에는 안 잡힌다.
+       글자가 든 상자(카드 · 버튼)와 화면 바탕만큼 큰 상자는 빼고, 그림처럼 밝은 결이 있는 것만 센다 */
+    var DIM = { lightAtLeast: 0.2, maxScreen: 0.35 };
+    function darkGradientLost(el, cs, area) {
+      if (!/gradient\(/.test(cs.backgroundImage) || mapGradient(cs.backgroundImage, cal)) return false;
+      if (el === doc.body || textOf(el)) return false;
+      var a = area();
+      if (a < cal.risk.minArea || (a !== Infinity && a > window.innerWidth * window.innerHeight * DIM.maxScreen)) return false;
+      var stops = (cs.backgroundImage.match(COLOR_RE) || []).map(parseColor).filter(function (c) { return c && c.a >= 0.3; });
+      if (!stops.length) return false;
+      var hi = 0;
+      for (var i = 0; i < stops.length; i++) {
+        var l = lightness(over(stops[i], { r: 0, g: 0, b: 0, a: 1 }));
+        if (l >= EDGE.panelBelow) return false;   // 밝은 결이 있으면 다른 판정 몫
+        if (l > hi) hi = l;
+      }
+      return hi >= DIM.lightAtLeast;
+    }
+
     /* 측정(읽기)을 모두 끝낸 뒤 한꺼번에 쓴다 — 스타일 재계산을 한 번으로 */
     function measure(el, plan) {
       var name = el.localName;
+      if (name === 'canvas') { measureCanvas(el, plan); return; }
       if (SKIP[name]) return;
       var cs = getComputedStyle(el);
       /* 전체 검사는 숨은 판(hidden 으로 감춘 시트 · 창) 자신의 바탕도 본다 — 안의 글자만 보고 판을 놓치지 않게 */
@@ -480,6 +564,10 @@
           else { kind = 'edge'; edgeBg = se.bg; }
         }
       }
+      if (!kind && !(SHAPES[name] || name === 'stop') && darkGradientLost(el, cs, area)) {
+        if (isProtected(el)) protectedEls.add(el);
+        else kind = 'dark-gradient';
+      }
       /* 원래 값 — 고칠 때 그대로 쓴다(면은 원래 배경색, 글자는 원래 색, 그림은 주소) */
       var info = null;
       if (kind) {
@@ -488,7 +576,7 @@
         else if (kind === 'text') orig = hexOf(parseColor(cs.color));
         else if (kind === 'line') orig = hexOf(parseColor(cs.borderTopColor));
         else if (kind === 'image' || kind === 'image-unknown') orig = src || '';
-        else if (kind === 'gradient' || kind === 'clip-text') orig = cs.backgroundImage;
+        else if (kind === 'gradient' || kind === 'clip-text' || kind === 'dark-gradient') orig = cs.backgroundImage;
         else if (kind === 'shadow') orig = cs.boxShadow;
         else if (kind === 'edge') orig = hexOf(edgeBg);
         if (/^data:/.test(orig)) orig = orig.slice(0, 40) + '…';
@@ -808,6 +896,7 @@
 
     var engine = {
       start: function () {
+        onSvgDraw = function (cv) { if (cv.isConnected) schedule(cv, false); };
         (doc.head || html).appendChild(sheet);
         (doc.head || html).appendChild(pseudoSheet);
         run([[doc.body, true]]);
@@ -1272,6 +1361,7 @@
     /* 실기기에서 눌린 요소의 종류 짐작 — 시뮬레이터가 덮기 전 원래 칠로 본다 */
     function guessKind(el) {
       if (el.localName === 'img' || el.localName === 'picture') return 'image';
+      if (el.localName === 'canvas') return 'canvas-svg';   // 색으로 칠한 캔버스는 안 눌린다 — 눌렸다면 그림(SVG)을 옮긴 캔버스
       if (el.localName === 'svg' || (el.closest && el.closest('svg'))) return 'svg';
       var st = engine && engine.originalStyle ? engine.originalStyle(el) : (function (cs) { return { bg: cs.backgroundColor, bgi: cs.backgroundImage, fg: cs.color, clip: cs.webkitBackgroundClip || cs.backgroundClip, bw: cs.borderTopWidth, bs: cs.borderTopStyle, bc: cs.borderTopColor, shadow: cs.boxShadow }; })(getComputedStyle(el));
       if (/gradient\(/.test(st.bgi || '')) return st.clip === 'text' ? 'clip-text' : 'gradient';
@@ -1425,6 +1515,7 @@
     var vo = script && script.getAttribute('data-viewer-origin');
     var px = script && script.getAttribute('data-proxy');
     var imgProxy = vo && px ? function (u) { return vo + px + '?img=' + encodeURIComponent(u); } : null;
+    if (simOn) hookCanvas(CAL.svgCanvas.brightness);   // 페이지가 캔버스에 그리기 전에
     var engine = simOn ? createEngine(CAL, imgProxy) : null;
     if (mode === 'sim') document.documentElement.classList.add('is-fdark');   // 실기기라면 검사값 179 로 붙었을 표시
     var go = function () {

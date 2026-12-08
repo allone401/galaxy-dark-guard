@@ -73,7 +73,9 @@ const KIND_TITLE = {
   image: '밝은 그림이 눌려요',
   'image-unknown': '그림 밝기를 읽지 못했어요(밝으면 눌려요)',
   svg: 'SVG 칠이 눌려요',
-  edge: '어두운 시트 · 창이 뒤 막과 구분되지 않아요'
+  'canvas-svg': 'SVG 를 옮겨 그린 캔버스가 눌려요',
+  edge: '어두운 시트 · 창이 뒤 막과 구분되지 않아요',
+  'dark-gradient': '어두운 그라데이션 그림이 바탕에 묻혀요'
 };
 
 function hexRgb(hex) {
@@ -92,6 +94,7 @@ export function whiteAlphaFor(hex) {
 const isColor = (v) => /^#[0-9a-f]{6}$/i.test(v || '') || /^rgba?\(/i.test(v || '');
 const short = (s, n = 60) => (String(s || '').length > n ? String(s).slice(0, n) + '…' : String(s || ''));
 const code = (s) => '`' + String(s).replace(/`/g, 'ˋ') + '`';
+const isSvg = (u) => /^data:image\/svg\+xml/i.test(u || '') || /\.svg(?:[?#]|$)/i.test(u || '');
 
 /* 종류별 고치는 법 — 원래 값을 넣은 구체적인 코드로 */
 export function fixFor(item) {
@@ -121,12 +124,24 @@ export function fixFor(item) {
         ? `밝은 빛 그림자는 어둡게 눌려 탁해져요. ${code(`.is-samsung.is-fdark ${sel} { box-shadow: none; }`)}로 어둡게 보기 켬에서만 빛을 빼거나, 꼭 필요하면 빛을 그림(PNG)으로 만들어 ${code('data-gdg="logo"')}로 그려요`
         : `어두운 막이면 막 요소에 ${code('data-gdg="dim"')} + 구멍 자리에 ${code('data-gdg-hole')}, ${code(`.is-samsung.is-fdark ${sel} { box-shadow: none; }`)} — 큰 어두운 그림자는 밝은 회청색으로 바뀌어요`;
     }
-    case 'image':
-      return `${code('<img>')}에 ${code('data-gdg="logo"')} — 같은 그림을 그린 캔버스로 바꿔 끼워요. 흰 단색 아이콘이면 ${code('data-gdg="icon"')}${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
+    case 'image': {
+      const name = orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : '';
+      return isSvg(orig)
+        ? `SVG 그림은 캔버스로 옮겨 그려도 눌려요(흰 → 179) — ${code('data-gdg="logo"')}로는 못 지켜요. 한 색 모양이면 ${code('data-gdg="icon"')} + ${code('--icon: <원래 색>')}(그림을 마스크로 써서 캔버스 색으로 칠해요), 여러 색이면 2 ~ 4배 PNG · WebP 사본을 만들어 ${code('.is-samsung')}에서만 그 사본에 ${code('data-gdg="logo"')}${name}`
+        : `${code('<img>')}에 ${code('data-gdg="logo"')} — 같은 그림을 그린 캔버스로 바꿔 끼워요(PNG · WebP 처럼 래스터 그림은 캔버스에서 그대로 남아요). 흰 단색 아이콘이면 ${code('data-gdg="icon"')}${name}`;
+    }
     case 'image-unknown':
-      return `그림이 밝으면 ${code('data-gdg="logo"')}, 어두우면 그대로 둬요${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
+      return `그림이 밝으면 ${isSvg(orig) ? `SVG 라 ${code('data-gdg="icon"')}(한 색) 또는 PNG · WebP 사본 + ${code('data-gdg="logo"')}` : code('data-gdg="logo"')}, 어두우면 그대로 둬요${orig ? ` (그림: ${short(orig.split('/').pop(), 48)})` : ''}`;
     case 'svg':
-      return `인라인 SVG 는 ${code('<img>')}로 빼서 ${code('data-gdg="logo"')}, 그라데이션 SVG 면 단색 + 투명도 마스크 사본으로`;
+      return `인라인 SVG 는 캔버스로 옮겨도 눌려요. 한 색이면 ${code('<img>')}로 빼서 ${code('data-gdg="icon"')}(마스크), 여러 색이면 PNG · WebP 사본 + ${code('data-gdg="logo"')}, 그라데이션 SVG 면 단색 + 투명도 마스크 사본으로`;
+    case 'canvas-svg':
+      return `이 캔버스에 SVG 그림을 옮겨 그렸어요${orig ? `(${short(orig.split('/').pop(), 48)})` : ''}. 어둡게 보기는 캔버스에 **색으로 칠한 것**(fillRect · 글자)과 PNG · WebP 그림만 그대로 두고, 옮겨 그린 SVG 는 같이 눌러요(흰 → 179 — 어둡게 보기 감지와 같은 원리). ` +
+        `① 한 색 모양이면 ${code('data-gdg="icon"')}처럼 그림을 마스크로 쓰고 캔버스를 그 색으로 칠해요. ` +
+        `② 옅은 바탕 · 테두리(투명도 8 ~ 25%)면 그 자리에 흰색 · 연한 색 반투명 █ 글자를 겹쳐요 — ${code(`html.is-samsung.is-fdark ${sel}::before { content: "\\2588"; color: rgba(197, 218, 243, .25); … }`)}. ` +
+        `③ 여러 색 그림이면 PNG · WebP 사본을 옮겨 그려요. 캔버스에 같은 모양을 ${code('fillRect')} · ${code('Path2D')}로 직접 칠해도 돼요`;
+    case 'dark-gradient':
+      return `글자 없는 어두운 그라데이션 그림이에요${orig ? `(${code(short(orig, 90))})` : ''}. 어둡게 보기는 어두운 CSS 칠도 더 검게 눌러(폴드는 거의 검정) 바탕에 묻혀요 — 보정 기기(S26 FE)에서는 덜할 수 있어요. ` +
+        `어둡게 보기 켬에서만 ${code(`html.is-samsung.is-fdark ${sel} { background: none; }`)} 하고 ${code('::before')}에 흰색 반투명 █ 글자(${code('content: "\\2588"; color: rgba(255, 255, 255, .16)')})를 깔아 원래 그라데이션 방향대로 ${code('mask: linear-gradient(…)')}를 걸어요(여러 방향이면 마스크 두 개 + ${code('mask-composite: intersect')}). 캔버스에 같은 그라데이션(${code('createLinearGradient')})을 칠해도 돼요`;
     case 'edge':
       return `어두운 막 위에 뜬 어두운 판이에요. 어둡게 보기가 어두운 CSS 바탕도 더 검게 눌러(폴드는 거의 검정) 뒤 막과 구분되지 않아요. ` +
         `① 같은 색 캔버스 면으로 칠해요 — 판에 ${code('data-gdg="face"')} · CSS ${code(`.is-samsung ${sel} { --face: ${orig || '<판 색>'}; }`)}(색이 그대로라 눌리지 않아요). ` +
@@ -170,8 +185,9 @@ export function buildFixPrompt(r) {
   L.push('');
   L.push('## 배경');
   L.push("- 어둡게 보기는 페이지에 '라이트'라고 답해서 CSS(`prefers-color-scheme`)로는 알 수 없어요. 크롬 강제 다크로도 재현되지 않아요.");
-  L.push('- 밝은 CSS 색 · 그라데이션 · SVG · `<img>` · 연한 색 글자는 눌리고, **캔버스에 그린 것 · 흰 글자 · 흰색+투명도 글자 · 마스크만 원래 색으로 남아요**(Galaxy S26 FE · 삼성 인터넷 29 실기기).');
-  L.push('- 아래 목록은 Galaxy S26 FE 에 맞춘 시뮬레이터 결과예요. 기기마다 눌리는 정도가 조금 달라요(예: 폴드에서는 밝은 빛 그림자가 거의 검게 눌렸어요). 캔버스로 칠한 면은 기기와 상관없이 원래 색으로 남아요.');
+  L.push('- 밝은 CSS 색 · 그라데이션 · SVG · `<img>` · 연한 색 글자는 눌리고, **캔버스에 색으로 칠한 것 · PNG · WebP 를 옮긴 캔버스 · 흰 글자 · 흰색+투명도 글자 · 마스크만 원래 색으로 남아요**(Galaxy S26 FE · 삼성 인터넷 29 실기기).');
+  L.push('- **SVG 그림을 캔버스에 옮겨 그린 것은 같이 눌려요**(흰 → 179 — 어둡게 보기 감지와 같은 원리, 폴드 실기기 12-08). SVG 는 마스크(`data-gdg="icon"`)나 PNG · WebP 사본으로 지켜요.');
+  L.push('- 아래 목록은 Galaxy S26 FE 에 맞춘 시뮬레이터 결과예요. 기기마다 눌리는 정도가 조금 달라요(예: 폴드에서는 밝은 빛 그림자와 어두운 CSS 칠이 거의 검게 눌렸어요). 캔버스에 색으로 칠한 면은 기기와 상관없이 원래 색으로 남아요.');
   L.push(`- 그래서 [Galaxy Dark Guard](${RUNTIME_REPO}) 런타임으로 삼성 인터넷에서만 꼭 밝아야 하는 면을 캔버스로 한 번 더 칠해요. 다른 브라우저 화면은 바뀌지 않아요.`);
   L.push('');
   L.push('## 대상');
